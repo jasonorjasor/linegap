@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { POLICY, POLICY_HASH, digest, timestamp, seasonForTime, contextIsStale, collectFeed, researchStore } = require('./collection');
 
 const REQUIRED_ENV_VARS = ['DISCORD_TOKEN', 'CHANNEL_ID'];
 const LOG_LEVELS = { error: 0, warn: 1, info: 2, debug: 3 };
@@ -29,9 +30,9 @@ const DATA_DIR = path.join(BASE_DIR, 'data');
 const ACTIVE_DATA_DIR = path.join(DATA_DIR, 'active');
 const SEEN_FILE = path.join(ACTIVE_DATA_DIR, 'seenProps.json');
 const POSTED_ALERTS_FILE = path.join(ACTIVE_DATA_DIR, 'postedProps.jsonl');
-const TEAM_CONTEXT_CACHE_FILE = path.join(ACTIVE_DATA_DIR, 'teamContextCache.json');
+let TEAM_CONTEXT_CACHE_FILE = path.resolve(process.env.CONTEXT_CACHE_FILE || path.join(ACTIVE_DATA_DIR, 'teamContextCache.json'));
 const PRIZEPICKS_DEVICE_ID_FILE = path.join(ACTIVE_DATA_DIR, 'prizepicksDeviceId.json');
-const PRIZEPICKS_DEVICE_ID = process.env.PRIZEPICKS_DEVICE_ID || loadPrizePicksDeviceId();
+let prizePicksDeviceId = process.env.PRIZEPICKS_DEVICE_ID || null;
 const PRIZEPICKS_COOKIE = process.env.PRIZEPICKS_COOKIE || '';
 const PRIZEPICKS_URLS = [
   'https://api.prizepicks.com/projections?league_id=7&per_page=250&single_stat=true',
@@ -51,7 +52,6 @@ const PRIZEPICKS_HEADERS_BASE = {
   Origin: 'https://app.prizepicks.com',
   Referer: 'https://app.prizepicks.com/',
   'X-Requested-With': 'XMLHttpRequest',
-  'X-Device-ID': PRIZEPICKS_DEVICE_ID,
   'Sec-Fetch-Site': 'same-site',
   'Sec-Fetch-Mode': 'cors',
   'Sec-Fetch-Dest': 'empty',
@@ -63,15 +63,18 @@ const PRIZEPICKS_BACKOFF_MS = parsePositiveInteger(process.env.PRIZEPICKS_BACKOF
 let prizePicksBackoffUntil = 0;
 let prizePicksUaIndex = 0;
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+let client = null;
+let collectionOptions = null;
 
 function buildPrizePicksHeaders() {
+  prizePicksDeviceId = prizePicksDeviceId || loadPrizePicksDeviceId();
   const ua = PRIZEPICKS_USER_AGENTS[prizePicksUaIndex % PRIZEPICKS_USER_AGENTS.length];
   const cookieHeader = PRIZEPICKS_COOKIE ? { Cookie: PRIZEPICKS_COOKIE } : {};
   return {
     ...PRIZEPICKS_HEADERS_BASE,
     'User-Agent': ua,
     ...cookieHeader,
+    'X-Device-ID': prizePicksDeviceId,
   };
 }
 
@@ -212,9 +215,10 @@ function loadContextCacheMetadata() {
   try {
     const raw = JSON.parse(fs.readFileSync(TEAM_CONTEXT_CACHE_FILE, 'utf8'));
     return {
-      generatedAt: raw.generatedAt ? new Date(raw.generatedAt) : null,
+      generatedAt: raw.generatedAt || null,
       season: raw.season || null,
       source: raw.source || null,
+      policyVersion: raw.policyVersion || null,
     };
   } catch (error) {
     log('warn', 'context', 'Failed to read team context cache metadata.', error.message);
@@ -229,17 +233,8 @@ function isSameLocalDay(a, b) {
 }
 
 function isContextCacheStale(metadata) {
-  if (!metadata?.generatedAt || Number.isNaN(metadata.generatedAt.getTime())) {
-    return true;
-  }
-
-  const now = new Date();
-  const ageMs = now.getTime() - metadata.generatedAt.getTime();
-  if (ageMs > CONTEXT_CACHE_TTL_HOURS * 60 * 60 * 1000) {
-    return true;
-  }
-
-  return !isSameLocalDay(now, metadata.generatedAt);
+  return contextIsStale(metadata,
+    Date.now(), CONTEXT_CACHE_TTL_HOURS);
 }
 
 function isContextEnabled() {
@@ -254,6 +249,7 @@ function refreshContextCache() {
 
     const py = spawn(PYTHON_BIN, [path.join(PYTHON_DIR, 'refresh_team_context.py')], {
       cwd: BASE_DIR,
+      env: { ...process.env, CONTEXT_CACHE_FILE: TEAM_CONTEXT_CACHE_FILE },
     });
 
     const timer = setTimeout(() => {
@@ -357,19 +353,19 @@ function classifyPythonError(result, fallback = 'unknown') {
   return fallback;
 }
 
-function callPython(playerName, statType, line, gameHint, startTime) {
+function callPython(playerName, statType, line, gameHint, startTime, quote = {}) {
   return new Promise((resolve) => {
     let output = '';
     let errors = '';
     let settled = false;
 
     const args = [path.join(PYTHON_DIR, 'nba_stats.py'), playerName, statType, String(line)];
-    if (gameHint) {
-      args.push(String(gameHint));
-      if (startTime) {
-        args.push(String(startTime));
-      }
-    }
+    args.push(String(gameHint || ''), String(startTime || ''));
+    if (quote.playerTeam) args.push('--player-team', quote.playerTeam);
+    if (collectionOptions?.asOf) args.push('--as-of', collectionOptions.asOf);
+    if (collectionOptions?.gameLogs) args.push('--game-logs', collectionOptions.gameLogs);
+    args.push('--context-cache', TEAM_CONTEXT_CACHE_FILE);
+    args.push('--game-log-cache', path.join(collectionOptions?.outputDir || path.join(ACTIVE_DATA_DIR, 'research'), 'game_logs'));
 
     const py = spawn(PYTHON_BIN, args, { cwd: BASE_DIR });
 
@@ -442,23 +438,29 @@ function callPython(playerName, statType, line, gameHint, startTime) {
   });
 }
 
-async function getAnalytics(playerName, statType, line, gameHint, startTime) {
-  const cacheKey = `${playerName}|${statType}|${line}|${gameHint || ''}|${startTime || ''}`;
-  if (statCache[cacheKey]) {
+async function getAnalytics(playerName, statType, line, gameHint, startTime, quote = {}) {
+  const contextVersion = fs.existsSync(TEAM_CONTEXT_CACHE_FILE) ? digest(fs.readFileSync(TEAM_CONTEXT_CACHE_FILE, 'utf8')) : 'missing';
+  const cacheKey = digest({ playerName, statType, line, gameHint, startTime, team: quote.playerTeam,
+    contextVersion, model: collectionOptions?.modelConfig, asOf: collectionOptions?.asOf });
+  const cached = statCache[cacheKey];
+  if (cached && Date.now() - cached.cachedAt < POLICY.analyticsCacheTtlSeconds * 1000) {
     log('debug', 'python', `Cache hit for ${playerName} ${statType} ${line}.`);
-    return statCache[cacheKey];
+    return cached.analytics;
   }
 
   log('info', 'python', `Fetching analytics for ${playerName} ${statType} ${line}.`);
-  const result = await callPython(playerName, statType, line, gameHint, startTime);
+  const result = await callPython(playerName, statType, line, gameHint, startTime, quote);
 
   if (!result || !result.success) {
     const reason = classifyPythonError(result, result?.error ?? 'unknown');
     log('warn', 'python', `Analytics failed for ${playerName} ${statType}. Reason: ${reason}.`);
-    return null;
+    return result || { success: false, error: reason };
   }
 
-  statCache[cacheKey] = result.analytics;
+  for (const [key, entry] of Object.entries(statCache)) {
+    if (Date.now() - entry.cachedAt >= POLICY.analyticsCacheTtlSeconds * 1000) delete statCache[key];
+  }
+  statCache[cacheKey] = { analytics: result.analytics, cachedAt: Date.now() };
   return result.analytics;
 }
 
@@ -728,6 +730,7 @@ async function fetchPrizePicksData() {
   for (const url of PRIZEPICKS_URLS) {
     const response = await fetch(url, {
       headers: buildPrizePicksHeaders(),
+      timeout: 15000,
     });
     if (response.ok) {
       return response.json();
@@ -750,7 +753,15 @@ async function fetchPrizePicksData() {
       sawForbidden = true;
       prizePicksUaIndex = (prizePicksUaIndex + 1) % PRIZEPICKS_USER_AGENTS.length;
       lastError = new Error('PrizePicks request blocked (403).');
-      continue;
+      break;
+    }
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('retry-after');
+      const seconds = Number(retryAfter);
+      const delay = retryAfter && Number.isFinite(seconds) ? Math.max(0, seconds * 1000)
+        : Math.max(0, Date.parse(retryAfter) - Date.now()) || PRIZEPICKS_BACKOFF_MS;
+      prizePicksBackoffUntil = Date.now() + Math.max(PRIZEPICKS_BACKOFF_MS, delay);
+      throw new Error('PrizePicks rate limited (429); cooldown active.');
     }
     lastError = new Error(`PrizePicks request failed with status ${response.status}.`);
   }
@@ -792,7 +803,7 @@ function buildAlertId(propId, postedAt, line, recommendedSide) {
 
 function buildPostedAlertRecord({ propId, playerName, attr, lineChangeText, decision, analytics }) {
   const postedAt = new Date().toISOString();
-  const duration = String(attr.duration || 'full_game').toLowerCase();
+  const duration = String(attr.duration || '').toLowerCase();
   const marketScope = ['full_game', 'full', 'game'].includes(duration) ? 'full_game' : 'unknown';
   return {
     alertId: buildAlertId(propId, postedAt, attr.line_score, decision.recommendation),
@@ -810,7 +821,17 @@ function buildPostedAlertRecord({ propId, playerName, attr, lineChangeText, deci
     league: 'NBA',
     marketScope,
     marketScopeSource: 'nba_league_7_feed',
+    nbaPlayerId: analytics.nbaPlayerId,
+    modelVersion: analytics.modelVersion,
+    policyHash: analytics.policyHash,
     analytics: {
+      generatedAt: analytics.generatedAt,
+      nbaPlayerId: analytics.nbaPlayerId,
+      modelVersion: analytics.modelVersion,
+      policyHash: analytics.policyHash,
+      dataQuality: analytics.dataQuality,
+      inputProvenance: analytics.inputProvenance,
+      contextFlags: analytics.contextFlags,
       fantasyScoringVersion: analytics.fantasyScoringVersion,
       sampleSize: analytics.sampleSize,
       hitSampleSize: analytics.hitSampleSize,
@@ -861,105 +882,95 @@ function buildPostedAlertRecord({ propId, playerName, attr, lineChangeText, deci
   };
 }
 
+function parseCollectionOptions(argv = process.argv.slice(2)) {
+  const options = { mode: process.env.BOT_MODE || 'shadow', once: false,
+    outputDir: path.resolve(process.env.RESEARCH_DATA_DIR || path.join(ACTIVE_DATA_DIR, 'research')),
+    maxAnalyses: Infinity, noContextRefresh: false };
+  const values = { '--feed': 'feed', '--output-dir': 'outputDir', '--game-logs': 'gameLogs',
+    '--as-of': 'asOf', '--context-cache': 'contextCache', '--limit': 'maxAnalyses' };
+  let explicitMode = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = argv[i];
+    if (flag === '--once') options.once = true;
+    else if (flag === '--no-context-refresh') options.noContextRefresh = true;
+    else if (flag === '--shadow' || flag === '--live') {
+      const mode = flag.slice(2);
+      if (explicitMode && explicitMode !== mode) throw new Error('Choose one collection mode');
+      explicitMode = mode; options.mode = mode;
+    } else if (values[flag]) {
+      const value = argv[++i];
+      if (!value || value.startsWith('--')) throw new Error(`Missing value for ${flag}`);
+      options[values[flag]] = value;
+    } else throw new Error(`Unknown collection option: ${flag}`);
+  }
+  if (!['shadow', 'live'].includes(options.mode)) throw new Error('BOT_MODE must be shadow or live');
+  if (options.maxAnalyses !== Infinity) {
+    if (!/^\d+$/.test(String(options.maxAnalyses))) throw new Error('--limit must be a nonnegative integer');
+    options.maxAnalyses = Number(options.maxAnalyses);
+    if (!Number.isSafeInteger(options.maxAnalyses)) throw new Error('--limit is too large');
+  }
+  if (options.feed && (!options.once || options.mode !== 'shadow')) throw new Error('--feed requires --once --shadow');
+  if (options.asOf && (!options.feed || !options.gameLogs || !Number.isFinite(timestamp(options.asOf)))) throw new Error('--as-of requires a timezone-aware time and offline --feed/--game-logs');
+  if (options.noContextRefresh && options.mode !== 'shadow') throw new Error('Context refresh may only be bypassed in shadow mode');
+  options.outputDir = path.resolve(options.outputDir);
+  if (options.gameLogs) options.noContextRefresh = true;
+  return options;
+}
+
+function buildModelConfig() {
+  const sources = ['src/js/index.js', 'src/js/collection.js', 'src/py/nba_stats.py', 'src/py/prediction_inputs.py',
+    'src/py/season_policy.py', 'src/py/prop_utils.py', 'src/py/team_context.py', 'src/py/playtype_context.py'];
+  return { version: POLICY.version, policyHash: POLICY_HASH,
+    sourceHash: digest(sources.map(file => [file, fs.readFileSync(path.join(BASE_DIR, file), 'utf8')])),
+    minimumScore: MIN_RECOMMENDATION_SCORE, minimumSample: MIN_SAMPLE_SIZE,
+    bestBetScore: BEST_BET_SCORE, watchlistScore: WATCHLIST_SCORE,
+    season: process.env.NBA_SEASON || 'auto', contextTtlHours: CONTEXT_CACHE_TTL_HOURS,
+    contextFlags: { pace: CONTEXT_ENABLE_PACE, opponent: CONTEXT_ENABLE_OPPONENT, rest: CONTEXT_ENABLE_REST, role: CONTEXT_ENABLE_ROLE },
+    playtypeConfig: Object.fromEntries(['ENABLE_PLAYTYPE_OPPONENT_BIAS', 'PLAYTYPE_CACHE_TTL_HOURS',
+      'OPPONENT_BASELINE_WEIGHT', 'OPPONENT_PLAYTYPE_WEIGHT', 'OPPONENT_PLAYTYPE_MIN_SHARE',
+      'OPPONENT_PLAYTYPE_MIN_POSS', 'OPPONENT_PLAYTYPE_MAX_TYPES'].map(key => [key, process.env[key] || null])) };
+}
+
 async function fetchPrizePicksProps() {
-  const summary = {
-    fetched: 0,
-    skippedUnchanged: 0,
-    skippedDecision: 0,
-    analyzed: 0,
-    posted: 0,
-    failed: 0,
-  };
-  const nextSeenProps = { ...seenProps };
-  let stateDirty = false;
-
+  const options = collectionOptions;
+  const store = researchStore(options.outputDir);
+  const clock = options.asOf ? () => timestamp(options.asOf) : Date.now;
+  let observedAt = new Date(clock()).toISOString();
   try {
-    const data = await fetchPrizePicksData();
-    const channel = await resolveChannel();
-    const playerMap = buildPlayerMap(data);
-
-    summary.fetched = Array.isArray(data.data) ? data.data.length : 0;
-
-    for (const proj of data.data || []) {
-      const attr = proj.attributes;
-      const propId = proj.id;
-      const currentLine = attr.line_score;
-
-      if (attr.odds_type !== 'standard') {
-        continue;
-      }
-
-      let lineChangeText = '🆕 New';
-      const existing = nextSeenProps[propId];
-      if (existing) {
-        const oldLine = existing.line;
-        if (currentLine === oldLine) {
-          summary.skippedUnchanged += 1;
-          continue;
-        }
-
-        const diff = currentLine - oldLine;
-        lineChangeText = diff > 0 ? `⬆️ Up from ${oldLine}` : `⬇️ Down from ${oldLine}`;
-        existing.line = currentLine;
-        stateDirty = true;
-      } else {
-        nextSeenProps[propId] = { seen: true, line: currentLine };
-        stateDirty = true;
-      }
-
-      const playerId = proj.relationships?.new_player?.data?.id;
-      const playerName = playerMap[playerId] ?? 'Unknown Player';
-
-      try {
-        const analytics = await getAnalytics(
-          playerName,
-          attr.stat_type,
-          currentLine,
-          attr.description || null,
-          attr.start_time || null,
-        );
-        summary.analyzed += 1;
-
-        const decision = decideRecommendation(analytics);
-        if (!decision.shouldPost) {
-          summary.skippedDecision += 1;
-          log('info', 'decision', `Skipping ${playerName} ${attr.stat_type} ${currentLine}. ${decision.skipReason}`);
-          continue;
-        }
-
-        const embed = buildEmbed(playerName, attr, lineChangeText, analytics, decision);
-        await channel.send({ embeds: [embed] });
-        appendPostedAlert(buildPostedAlertRecord({
-          propId,
-          playerName,
-          attr,
-          lineChangeText,
-          decision,
-          analytics,
-        }));
-        summary.posted += 1;
-      } catch (error) {
-        summary.failed += 1;
-        log('error', 'discord', `Failed to process/send prop ${propId} for ${playerName}.`, error.message);
-      }
-
-      await sleep(SEND_DELAY_MS);
-    }
-
-    if (stateDirty) {
-      saveSeenProps(nextSeenProps);
-      seenProps = nextSeenProps;
-      log('debug', 'poll', 'Persisted seen props snapshot.');
-    }
+    const feed = options.feed ? JSON.parse(fs.readFileSync(options.feed, 'utf8').replace(/^\uFEFF/, '')) : await fetchPrizePicksData();
+    observedAt = new Date(clock()).toISOString();
+    const result = await collectFeed({ feed, observedAt, now: clock, mode: options.mode, maxAnalyses: options.maxAnalyses,
+      modelConfig: { ...options.modelConfig, inputMode: options.feed ? 'supplied_feed' : 'provider_feed' }, store,
+      analyze: quote => getAnalytics(quote.playerName, quote.statType, quote.line, quote.opponent, quote.startTime, quote),
+      decide: decideRecommendation,
+      deliver: async record => {
+        const quote = record.quote;
+        const previous = seenProps[quote.propId];
+        if (previous?.line === quote.line && previous?.startTime === quote.startTime) return { delivered: false, reason: 'already_delivered' };
+        const analytics = JSON.parse(fs.readFileSync(path.join(options.outputDir, 'snapshots', `${record.analyticsSnapshotId}.json`), 'utf8'));
+        const channel = await resolveChannel();
+        const { quoteIssue } = require('./collection');
+        const issue = quoteIssue(quote, observedAt, Date.now());
+        if (issue) return { delivered: false, reason: issue };
+        const text = previous && previous.line !== quote.line ? `Moved from ${previous.line}` : 'New';
+        const embed = buildEmbed(quote.playerName, quote.rawAttributes, text, analytics, record.researchDecision);
+        const message = await channel.send({ embeds: [embed] });
+        const posted = buildPostedAlertRecord({ propId: quote.propId, playerName: quote.playerName,
+          attr: quote.rawAttributes, lineChangeText: text, decision: record.researchDecision, analytics });
+        posted.discordMessageId = message.id;
+        posted.research = { pollId: record.pollId, candidateId: record.candidateId,
+          feedSnapshotId: record.feedSnapshotId, analyticsSnapshotId: record.analyticsSnapshotId };
+        appendPostedAlert(posted);
+        const next = { ...seenProps, [quote.propId]: { line: quote.line, startTime: quote.startTime, messageId: message.id } };
+        saveSeenProps(next); seenProps = next;
+        await sleep(SEND_DELAY_MS);
+        return { delivered: true, messageId: message.id, alertId: posted.alertId };
+      } });
+    log('info', 'poll', JSON.stringify(result));
+    return result;
   } catch (error) {
-    summary.failed += 1;
-    log('error', 'poll', 'Poll cycle failed.', error.message);
-  } finally {
-    log(
-      'info',
-      'poll',
-      `Cycle summary: fetched=${summary.fetched} skipped_unchanged=${summary.skippedUnchanged} skipped_decision=${summary.skippedDecision} analyzed=${summary.analyzed} posted=${summary.posted} failed=${summary.failed}`,
-    );
+    store.append({ eventType: 'poll_failed', observedAt, mode: options.mode, error: error.message });
+    throw error;
   }
 }
 
@@ -971,8 +982,8 @@ async function runPollCycle() {
 
   isRunning = true;
   try {
-    await ensureContextCacheFresh();
-    await fetchPrizePicksProps();
+    if (!collectionOptions.noContextRefresh) await ensureContextCacheFresh();
+    return await fetchPrizePicksProps();
   } finally {
     isRunning = false;
   }
@@ -992,39 +1003,38 @@ function startPolling() {
   log('info', 'startup', `Polling every ${POLL_INTERVAL_MS}ms.`);
 }
 
-function bootstrap() {
-  try {
-    validateEnv();
-    log('info', 'startup', 'Environment validation passed.');
-  } catch (error) {
-    log('error', 'startup', error.message);
-    process.exit(1);
+async function bootstrap() {
+  collectionOptions = parseCollectionOptions();
+  if (collectionOptions.contextCache) TEAM_CONTEXT_CACHE_FILE = path.resolve(collectionOptions.contextCache);
+  collectionOptions.modelConfig = buildModelConfig();
+  seasonForTime(new Date().toISOString()); // Reject a stale explicit season before any request.
+  if (collectionOptions.mode === 'shadow') {
+    log('info', 'startup', 'Shadow collection: no Discord login, delivery, or legacy posting-state writes.');
+    if (collectionOptions.once) await runPollCycle();
+    else startPolling();
+    return;
   }
-
+  validateEnv();
+  client = new Client({ intents: [GatewayIntentBits.Guilds] });
   client.once('ready', async () => {
     log('info', 'startup', `Bot online as ${client.user.tag}.`);
-    await ensureContextCacheFresh();
-    startPolling();
+    if (collectionOptions.once) {
+      try { await runPollCycle(); }
+      catch (error) { log('error', 'poll', error.message); process.exitCode = 1; }
+      finally { client.destroy(); }
+    } else startPolling();
   });
-
-  client.on('error', (error) => {
-    log('error', 'discord', 'Discord client error.', error.message);
-  });
-
-  client.login(process.env.DISCORD_TOKEN).catch((error) => {
-    log('error', 'startup', 'Discord login failed.', error.message);
-    if (pollTimer) {
-      clearInterval(pollTimer);
-    }
-    process.exit(1);
-  });
+  client.on('error', error => log('error', 'discord', error.message));
+  await client.login(process.env.DISCORD_TOKEN);
 }
 
 if (require.main === module) {
-  bootstrap();
+  bootstrap().catch(error => { log('error', 'startup', error.message); process.exitCode = 1; });
 }
 
 module.exports = {
+  parseCollectionOptions,
+  buildModelConfig,
   buildPostedAlertRecord,
   buildAlertId,
   buildEmbed,

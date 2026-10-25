@@ -89,7 +89,8 @@ def is_stale(timestamp: str | None, ttl_hours: float) -> bool:
     parsed = parse_iso_datetime(timestamp)
     if parsed is None:
         return True
-    return datetime.now(UTC) - parsed > timedelta(hours=ttl_hours)
+    age = datetime.now(UTC) - parsed
+    return age < timedelta(0) or age > timedelta(hours=ttl_hours)
 
 
 def normalize_playtype_label(label: str | None) -> str | None:
@@ -287,6 +288,8 @@ def compute_playtype_bias(
     min_share: float,
     min_poss: float,
     max_types: int,
+    season: str = CURRENT_SEASON,
+    refresh_allowed: bool = True,
 ) -> tuple[float, dict]:
     if not player_id:
         return 0.0, {"fallbackUsed": True, "fallbackReason": "missing_player_data"}
@@ -302,8 +305,11 @@ def compute_playtype_bias(
     league_entries = {}
 
     for playtype_key in playtypes:
-        cache = ensure_playtype_cache(playtype_key, ttl_hours, team_name_map)
+        cache = (ensure_playtype_cache(playtype_key, ttl_hours, team_name_map, season=season)
+                 if refresh_allowed else load_cache(PLAYTYPE_CACHE_FILE) or {})
         entry = cache.get("playtypes", {}).get(playtype_key, {})
+        if cache.get("season") != season or is_stale(entry.get("generatedAt"), ttl_hours):
+            return 0.0, {"fallbackUsed": True, "fallbackReason": "playtype_cache_unavailable"}
         if entry.get("status") != "ok":
             return 0.0, {"fallbackUsed": True, "fallbackReason": "endpoint_failure"}
 

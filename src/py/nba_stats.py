@@ -11,6 +11,9 @@ Usage:
 import sys
 import json
 import os
+import argparse
+from datetime import UTC, datetime
+from pathlib import Path
 
 import numpy as np
 from prop_utils import CURRENT_SEASON, FANTASY_SCORING_VERSION, STAT_MAP, compute_game_total, find_player, get_game_log
@@ -22,7 +25,12 @@ from team_context import (
     compute_context_for_prop,
     load_team_context_cache,
     parse_bool_env,
+    parse_team_from_matchup,
 )
+from season_policy import POLICY, POLICY_HASH, aware_time, context_problem
+from prediction_inputs import prediction_sample, frame_records
+
+_UNSET_CACHE = object()
 
 SAMPLE_SIZE = 30
 HIT_RATE_GAMES = 10
@@ -237,7 +245,8 @@ def build_reason_summary(
     return summary
 
 
-def compute_analytics(df, stat_type, line, game_hint=None, start_time=None):
+def compute_analytics(df, stat_type, line, game_hint=None, start_time=None, *, context_cache=_UNSET_CACHE,
+                      player_team=None, allow_playtype=True, playtype_refresh_allowed=True):
     stat_config = STAT_MAP.get(stat_type)
     if not stat_config:
         raise ValueError(
@@ -547,7 +556,8 @@ def compute_analytics(df, stat_type, line, game_hint=None, start_time=None):
         base_pass_kind = None
 
     clean_metrics = build_clean_game_metrics(df, clean_flags)
-    context_cache = load_team_context_cache(TEAM_CONTEXT_FILE)
+    if context_cache is _UNSET_CACHE:
+        context_cache = load_team_context_cache(TEAM_CONTEXT_FILE)
     context = compute_context_for_prop(
         df,
         clean_metrics,
@@ -559,6 +569,9 @@ def compute_analytics(df, stat_type, line, game_hint=None, start_time=None):
         enable_opponent=CONTEXT_ENABLE_OPPONENT,
         enable_rest=CONTEXT_ENABLE_REST,
         enable_role=CONTEXT_ENABLE_ROLE,
+        player_team_override=player_team,
+        allow_playtype=allow_playtype,
+        playtype_refresh_allowed=playtype_refresh_allowed,
     )
 
     over_final_score = round(clamp(over_score + context["contextBias"], 1.0, 10.0), 1)
@@ -727,42 +740,94 @@ def compute_analytics(df, stat_type, line, game_hint=None, start_time=None):
 
 
 def main():
-    if len(sys.argv) < 4:
-        print(
-            json.dumps(
-                {
-                    "error": (
-                        "Usage: python src/py/nba_stats.py <player_name> <stat_type> <line> "
-                        "[opponent_hint] [start_time]"
-                    )
-                }
-            )
-        )
-        sys.exit(1)
-
-    player_name = sys.argv[1]
-    stat_type = sys.argv[2]
-    line = float(sys.argv[3])
-    game_hint = sys.argv[4] if len(sys.argv) > 4 else None
-    start_time = sys.argv[5] if len(sys.argv) > 5 else None
-
+    parser = argparse.ArgumentParser(description="Pregame analytics with versioned current-season inputs")
+    parser.add_argument("player_name")
+    parser.add_argument("stat_type")
+    parser.add_argument("line", type=float)
+    parser.add_argument("opponent_hint", nargs="?")
+    parser.add_argument("start_time", nargs="?")
+    parser.add_argument("--as-of")
+    parser.add_argument("--player-team")
+    parser.add_argument("--context-cache", default=TEAM_CONTEXT_FILE)
+    parser.add_argument("--game-log-cache", default=str(Path(__file__).resolve().parents[2] / "data/active/research/game_logs"))
+    parser.add_argument("--game-logs", help="Offline normalized input; missing player/season never falls back to network")
+    args = parser.parse_args()
     try:
-        player_id, full_name = find_player(player_name)
-        dataframe = get_game_log(player_id, limit=SAMPLE_SIZE)
-        result = compute_analytics(dataframe, stat_type, line, game_hint, start_time)
+        if args.stat_type not in STAT_MAP:
+            raise ValueError(f"Unknown stat type: {args.stat_type}")
+        if not np.isfinite(args.line) or args.line < 0:
+            raise ValueError("Line must be finite and nonnegative")
+        now = datetime.now(UTC)
+        as_of = aware_time(args.as_of) if args.as_of else now
+        if not args.start_time:
+            raise ValueError("A timezone-aware target start time is required for prediction")
+        if not args.game_logs and abs((now - as_of).total_seconds()) > POLICY["observationTtlSeconds"]:
+            raise ValueError("Historical as-of requests require --game-logs; live inputs cannot reproduce historical information")
+        offline = json.loads(Path(args.game_logs).read_text(encoding="utf-8-sig")) if args.game_logs else None
+        if offline is not None:
+            matches = [v for key, v in (offline.get("players") or {}).items() if key.rsplit("|", 1)[0] == args.player_name]
+            ids = {int(v["playerId"]) for v in matches}
+            if len(ids) != 1:
+                raise ValueError("Offline inputs need one consistent NBA playerId")
+            player_id, full_name = ids.pop(), args.player_name
+        else:
+            player_id, full_name = find_player(args.player_name)
+        dataframe, provenance = prediction_sample(player_id, full_name, args.start_time, as_of,
+            cache_dir=args.game_log_cache, offline=offline)
+        required = STAT_MAP[args.stat_type].get("keys") or ["FGM", "FG3M", "FGA", "FG3A"]
+        for key in set(required + ["MIN_FLOAT", "FGA", "FTA", "TOV", "AST", "REB", "STL", "BLK"]):
+            if key not in dataframe or not np.isfinite(dataframe[key].astype(float)).all():
+                raise ValueError(f"Missing or nonfinite endpoint field: {key}")
+        enabled = any((CONTEXT_ENABLE_PACE, CONTEXT_ENABLE_OPPONENT, CONTEXT_ENABLE_REST, CONTEXT_ENABLE_ROLE))
+        cache = load_team_context_cache(args.context_cache) if enabled else None
+        issue = context_problem(cache, provenance["season"], as_of) if enabled else None
+        result = compute_analytics(dataframe, args.stat_type, args.line, args.opponent_hint, args.start_time,
+            context_cache=cache if not issue else None, player_team=args.player_team, allow_playtype=offline is None,
+            playtype_refresh_allowed=False)
+        reasons = list(provenance["reasons"])
+        if issue:
+            reasons.append(issue)
+        if not args.player_team:
+            reasons.append("current_team_unverified")
+        current = dataframe[dataframe["INPUT_SEASON"] == provenance["season"]]
+        current_clean = current[(current["MIN_FLOAT"] >= 5) & (current["MIN_FLOAT"] >= result["minutesBaseline"] * LOW_MIN_THRESHOLD)]
+        if len(current_clean) < POLICY["minimumCurrentGames"]:
+            reasons.append("insufficient_current_clean_games")
+        if args.player_team:
+            team_games = current_clean[current_clean["MATCHUP"].map(parse_team_from_matchup) == args.player_team]
+            if len(team_games) < POLICY["minimumCurrentGames"]:
+                reasons.append("insufficient_current_team_games")
+        if enabled and not issue:
+            for team in (args.player_team, (result.get("contextInputs") or {}).get("opponentTeam")):
+                entry = (cache.get("teams") or {}).get(team) or {}
+                if not entry or entry.get("gamesPlayed", 0) < POLICY["minimumCurrentGames"]:
+                    reasons.append("insufficient_team_context")
+        reasons = sorted(set(reasons))
+        provenance["currentCleanGames"] = len(current_clean)
+        result.update({"generatedAt": (as_of if offline is not None else datetime.now(UTC)).isoformat(),
+            "nbaPlayerId": player_id, "modelVersion": POLICY["version"], "policyHash": POLICY_HASH,
+            "dataQuality": {"liveEligible": not reasons, "reasons": reasons}, "inputProvenance": provenance,
+            "inputSnapshot": {"games": frame_records(dataframe), "context": cache if not issue else None,
+                              "playerTeam": args.player_team, "playerTeamSource": "supplied_target_event_team"},
+            "contextFlags": {"pace": CONTEXT_ENABLE_PACE, "opponent": CONTEXT_ENABLE_OPPONENT, "rest": CONTEXT_ENABLE_REST, "role": CONTEXT_ENABLE_ROLE}})
+        if reasons:
+            result["projectionLowConfidence"] = True
+            result["projectionConfidenceBand"] = "fragile"
+            result["projectionConfidenceReasons"] = sorted(set(result["projectionConfidenceReasons"] + reasons))
 
         print(json.dumps({
             "success": True,
             "playerName": full_name,
-            "statType": stat_type,
-            "line": line,
+            "statType": args.stat_type,
+            "line": args.line,
             "analytics": result,
-        }))
+        }, allow_nan=False))
 
     except Exception as exc:
         print(json.dumps({
             "success": False,
             "error": str(exc),
+            "errorCode": "unsupported_stat" if "Unknown stat type" in str(exc) or "endpoint field" in str(exc) else "input_unavailable",
         }))
         sys.exit(1)
 

@@ -2,13 +2,15 @@
 
 Discord bot for tracking PrizePicks NBA props, scoring both sides with Python analytics, posting the strongest plays to Discord, grading them later from official NBA logs, and analyzing a parallel projection layer.
 
+**Current-season preparation:** `npm start` now defaults to shadow collection. It records returned candidates, including passes/errors, without Discord login or legacy posting-state writes. Use `npm run collect:once` for one poll. See [season readiness and collection](docs/SEASON_READINESS.md) for explicit live opt-in, backfill policy, freshness gates, stored snapshots, and current limits.
+
 ## What the project does
 
-- Polls PrizePicks NBA props and detects new lines or moved lines.
+- Collects PrizePicks NBA board snapshots and records decisions for all returned candidates, including passes, errors, and deferred analyses.
 - Scores both `over` and `under` using recent performance, edge vs line, volatility, role risk, and matchup context.
 - Uses local team context for pace, opponent allowance, rest, and role adjustments.
 - Adds a projection layer (`minutes x rate`) for logging and research.
-- Posts qualifying alerts to Discord and stores them in `data/active/postedProps.jsonl`.
+- In explicit live mode, posts qualifying alerts to Discord and stores them in `data/active/postedProps.jsonl`.
 - Grades settled props into `data/active/gradedProps.jsonl` using official NBA player game logs.
 - Supports regular season, play-in, and playoff grading.
 - Writes recap summaries, archives old data, and provides projection analysis reports.
@@ -16,13 +18,14 @@ Discord bot for tracking PrizePicks NBA props, scoring both sides with Python an
 
 ## Requirements
 
-- Node.js 18+
-- Python 3.10+
+- Node.js 20.18.1+ (required by the current installed dependency tree)
+- Python 3.11+ (`datetime.UTC` is used)
 - `npm install`
 - Python packages used by the analytics scripts:
   - `nba_api`
-  - `pandas`
+  - `pandas` 2.0+ (mixed-format game-date parsing)
   - `numpy`
+  - `tzdata` (timezone data, particularly on Windows)
 
 ## Setup
 
@@ -30,12 +33,14 @@ Install dependencies:
 
 ```bash
 npm install
-pip install nba_api pandas numpy
+pip install nba_api "pandas>=2.0" numpy tzdata
 ```
 
 Create a local `.env` from `.env.example`.
 
-Required values:
+Shadow collection does not require Discord credentials. Set `BOT_MODE=shadow` and `NBA_SEASON=auto` to use the default research workflow.
+
+Required for explicit live Discord delivery:
 
 - `DISCORD_TOKEN`
 - `CHANNEL_ID`
@@ -47,6 +52,8 @@ Optional PrizePicks fetch helpers:
 
 These are not strictly required, but they can help with fetch reliability if PrizePicks blocks or rate-limits anonymous traffic.
 
+The bounded October 25, 2026 checks passed current-season NBA player-log and team-context requests, while PrizePicks returned HTTP 403. Full live operation remains unverified; shadow mode records provider failures and applies cooldowns. Optional headers/cookies do not guarantee feed access.
+
 ## Project layout
 
 Source code now lives under `src/js/` and `src/py/`, while generated state and reports live in separate folders:
@@ -55,6 +62,12 @@ Source code now lives under `src/js/` and `src/py/`, while generated state and r
   - Node entrypoints and Discord-facing workflow scripts
 - `src/py/`
   - Python analytics, grading, projection, and context helpers
+- `config/`
+  - shared, versioned season/readiness policy
+- `docs/`
+  - SQL and current-season collection guides
+- `tests/`
+  - offline Python and Node regression tests
 
 - `data/active/`
   - live JSON and JSONL state that the bot reads and writes during normal operation
@@ -82,7 +95,11 @@ Main active files:
 ### Main workflow
 
 - `npm start`
-  - Starts the bot and begins polling PrizePicks.
+  - Begins shadow collection by default (`BOT_MODE=shadow`).
+  - `npm start -- --live` explicitly enables the Discord workflow after readiness checks.
+
+- `npm run collect:once`
+  - Runs one shadow poll and exits. `--limit N` caps analysis while retaining deferred candidates; `--output-dir PATH` isolates research output.
 
 - `npm run grade`
   - Grades pending props only.
@@ -105,6 +122,7 @@ Main active files:
 
 - `npm run archive`
   - Moves older settled records out of active JSONL files into `archive/`.
+  - The entrypoint/recovery repair remains pending in [repair-plan stage 4](FIX_PLAN.md); resolve it before archiving real history.
 
 ### Projection analysis
 
@@ -214,13 +232,28 @@ SQL refresh is manual: rerun `npm run analytics:sql` after grading or collecting
 - `npm run test:participation`
   - Tests validated court coverage, halftime/overtime, DNP identity, incomplete feeds, retries/cache, separate assessments, recap rendering, and offline grading-to-SQL import.
 
+- `npm run test:readiness`
+  - Tests season rollover, endpoint schemas, provisional backfill, date cutoffs, cache expiry, and context readiness.
+
+- `npm run test:collection`
+  - Tests candidate coverage, pregame/freshness gates, storage and delivery failures, and the offline Node-to-Python shadow workflow.
+
 - `npm test`
   - Runs the full local check suite.
+  - Includes season/readiness tests and Node collection tests, with an offline Node→Python→snapshot check requiring no Discord credentials.
 
 ## Environment variables
 
 ### Bot and polling
 
+- `BOT_MODE`
+  - Default: `shadow`. `live` enables Discord delivery; `--shadow` or `--live` explicitly selects a mode.
+- `NBA_SEASON`
+  - Default: `auto`, resolved from the target event. A configured season must match that event.
+- `RESEARCH_DATA_DIR`
+  - Default: `data/active/research`; stores board/input snapshots and all returned candidate decisions.
+- `CONTEXT_CACHE_FILE`
+  - Optional path to the team-context cache. Wrong-season, old-version, stale, and future-dated inputs are excluded.
 - `POLL_INTERVAL_MS`
   - Default: `300000`
 - `PYTHON_BIN`

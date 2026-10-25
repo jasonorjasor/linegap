@@ -63,6 +63,9 @@ Acceptance: correction counts reconcile with originals, evaluation uses only inf
 
 ## Stage log
 
+- October 25, 2026 first live-season batch: automatic/configured seasons, regular-season-only provisional backfill, ID normalization, zero disabled-context adjustments, context freshness/version checks, target-team overrides, expiring caches, and complete per-response candidate logging. Default operation is shadow; boards and input/analytics snapshots are retained. Pagination coverage is explicit. See `docs/SEASON_READINESS.md` and decisions D11–D15. This implements part of stage 5 and prospective collection from stage 7; delivery/archive and remaining model/evaluation work stay open.
+- Verification for this batch: all syntax/compile checks and 151 tests pass (107 existing, 25 Python readiness, 19 Node collection). The offline Node→Python→snapshot test needs no Discord credentials and preserves legacy posting state. All eight original JSONL source hashes still match the pre-repair snapshot. Bounded current-season player/date-cutoff and 30-team context checks passed; PrizePicks returned 403 and the shadow poll recorded failure/cooldown. Evidence: `reports/season_readiness_tests.txt`, `reports/season_readiness_verification.json`, `reports/season_readiness_preservation.json`, and bounded health-check artifacts.
+
 - Initial baseline: syntax checks and 15 unit tests passed; the audit reproduced bugs missing from those tests.
 - Stage 1 complete: added turnover deductions to both fantasy aliases; opponent allowance uses the shared formula; new analytics and calculated grades persist `fantasyScoringVersion: 2`; legacy fantasy context is excluded until refreshed.
 - Verification: 10 new scoring tests passed, including analytics, grading, and cache integration. The full `npm test` suite passed all syntax checks and 25 tests (12 projection, 3 SQL, 10 scoring). `git diff --check` passed.

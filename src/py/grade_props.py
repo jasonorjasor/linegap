@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
+from season_policy import season_for_date, LEAGUE_ZONE
 from nba_participation import ParticipationProvider, assess_settlement, settlement_summary
 from nba_api.stats.static import teams
 from prop_history import (
@@ -93,10 +94,8 @@ def build_alert_id(alert):
 
 
 def season_from_datetime(dt):
-    year = dt.year
-    season_start_year = year if dt.month >= 7 else year - 1
-    season_end_year = str((season_start_year + 1) % 100).zfill(2)
-    return f"{season_start_year}-{season_end_year}"
+    value = dt.astimezone(LEAGUE_ZONE) if isinstance(dt, datetime) and dt.tzinfo is not None else dt
+    return season_for_date(value)
 
 
 def parse_alert_datetime(alert):

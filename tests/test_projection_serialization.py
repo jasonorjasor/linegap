@@ -29,6 +29,7 @@ const record = buildPostedAlertRecord({
   propId: '123',
   playerName: 'Test Player',
   attr: {
+    duration: 'full_game',
     line_score: 10.5,
     stat_type: 'Points',
     description: 'LAL',

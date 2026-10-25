@@ -3,13 +3,14 @@ Shared stat and player helpers for analytics and grading.
 """
 
 import time
-from datetime import datetime
+import math
 
 import pandas as pd
 from nba_api.stats.static import players
 from nba_api.stats.endpoints import playergamelog
+from season_policy import resolve_season
 
-CURRENT_SEASON = "2025-26"
+CURRENT_SEASON = resolve_season()  # Compatibility export; requests resolve at call time.
 # Version 1 omitted turnovers; version 2 follows the PrizePicks NBA scoring chart.
 FANTASY_SCORING_VERSION = 2
 DEFAULT_GAME_LOG_SEASON_TYPES = (
@@ -101,12 +102,30 @@ def find_player(name):
 
 def _prepare_game_log_frame(df, season_type):
     df = df.copy()
-    df["MIN_FLOAT"] = df["MIN"].apply(parse_minutes)
+    for old, new in (("Player_ID", "PLAYER_ID"), ("Game_ID", "GAME_ID")):
+        if old in df.columns and new not in df.columns:
+            df = df.rename(columns={old: new})
+    def log_minutes(value):
+        if isinstance(value, bool) or pd.isna(value):
+            raise ValueError("Missing or invalid game-log minutes")
+        text = str(value).strip()
+        try:
+            if ":" in text:
+                whole, seconds = text.split(":")
+                if not whole.isdigit() or not seconds.isdigit() or not 0 <= int(seconds) < 60:
+                    raise ValueError("Invalid clock minutes")
+            elif not math.isfinite(float(text)):
+                raise ValueError("Nonfinite minutes")
+            parsed = parse_minutes(value)
+            if parsed < 0:
+                raise ValueError("Negative minutes")
+            return parsed
+        except (ValueError, TypeError):
+            raise ValueError("Missing or invalid game-log minutes") from None
+    df["MIN_FLOAT"] = df["MIN"].apply(log_minutes)
     df["2PM"] = df["FGM"] - df["FG3M"]
     df["2PA"] = df["FGA"] - df["FG3A"]
-    df["GAME_DATE_DT"] = df["GAME_DATE"].apply(
-        lambda d: datetime.strptime(d, "%b %d, %Y")
-    )
+    df["GAME_DATE_DT"] = pd.to_datetime(df["GAME_DATE"], format="mixed", errors="raise")
     df["SEASON_TYPE"] = season_type
     return df
 
@@ -129,11 +148,14 @@ def _dedupe_game_log(df):
 
 def get_game_log(
     player_id,
-    season=CURRENT_SEASON,
+    season=None,
     retries=3,
     limit=None,
     season_types=None,
+    date_to=None,
+    allow_empty=False,
 ):
+    season = season or resolve_season()
     season_types = tuple(season_types or DEFAULT_GAME_LOG_SEASON_TYPES)
 
     for attempt in range(retries):
@@ -141,11 +163,13 @@ def get_game_log(
             frames = []
             for season_type in season_types:
                 time.sleep(1)
+                date_args = {"date_to_nullable": date_to} if date_to else {}
                 log = playergamelog.PlayerGameLog(
                     player_id=player_id,
                     season=season,
                     season_type_all_star=season_type,
                     timeout=30,
+                    **date_args,
                 )
                 df = log.get_data_frames()[0]
                 if df.empty:
@@ -159,6 +183,8 @@ def get_game_log(
                 if limit is not None:
                     return df.head(limit).reset_index(drop=True)
                 return df
+            if allow_empty:
+                return pd.DataFrame()
         except Exception as exc:
             if attempt < retries - 1:
                 time.sleep(2 ** attempt)

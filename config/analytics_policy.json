@@ -1,0 +1,13 @@
+{
+  "version": "season-readiness-v1",
+  "seasonRolloverMonth": 7,
+  "minimumCurrentGames": 6,
+  "priorBackfillMaxGames": 20,
+  "currentLogMaxAgeDays": 21,
+  "priorLogMaxAgeDays": 400,
+  "contextTtlHours": 24,
+  "analyticsCacheTtlSeconds": 300,
+  "observationTtlSeconds": 300,
+  "maxEventLeadHours": 72,
+  "pregameCutoffSeconds": 60
+}

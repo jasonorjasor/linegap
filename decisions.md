@@ -112,3 +112,42 @@ Schema 2 already retains the complete grading JSON, so participation/settlement 
 - **Offline integration:** four isolated alerts retained raw loss/win/loss/unresolved results while producing inferred reboot/win/loss/DNP assessments. Grading, projection, confrontation, and SQL summaries agreed. The fixture SQL import was idempotent with integrity `ok` and zero foreign-key violations.
 - **Preservation:** all eight active/archive JSONL hashes remain unchanged. The real SQLite database retains 41,573 posted alerts, 42,468 events, and 41,316 latest outcomes, all currently `legacy_unassessed` for the new settlement field. No synthetic fixture data was mixed into the real database. No live Discord messages were sent.
 - **Limits:** historical market eligibility and policy dates need review before any correction dataset is adopted. NBA rotations can be unavailable or incomplete; those cases remain unknown. Full-roster DNP fallback requires a supplied NBA game ID; date/opponent-only alerts missing from PlayerGameLog remain unresolved. Season/context and projection probability repairs remain stage 5. Evidence and demonstrations are in ignored `reports/participation_followup/`.
+
+
+## Live-season readiness — October 25, 2026
+
+### D11 — Resolve seasons from event time and share the policy
+
+**Decision:** use the target NBA event's league-local date, the established July rollover convention, and a shared versioned policy file. `NBA_SEASON=auto` is the default; an explicit season conflicting with the event is an error. Grading retains historical selection and shares the date-to-season convention. Normalize real PlayerGameLog ID aliases at ingestion.
+
+**Why:** changing a hardcoded year would leave the same rollover failure next season. Event time also keeps historical fixtures and current collection from silently using different seasons. The installed endpoint signature and a bounded live response verified the date filter and `Player_ID`/`Game_ID` schema.
+
+### D12 — Treat prior-season backfill as provisional research
+
+**Decision:** predictions use only regular-season history through the preceding league date. Below six current-season games, permit up to twenty prior regular-season games, retaining existing chronological score weights. Save counts/seasons and mark confidence fragile. Backfilled samples cannot qualify for live posting; clean current-season and current-target-team coverage must also meet six games. Backfill stops when six current-season observations exist.
+
+**Why:** there is no validated new-season blending model yet. Inventing a numeric score penalty would imply evidence we do not have. This supplies analyzable cold-start records while preventing an old role from creating confident live alerts. The floor is an operational minimum, not a statistical guarantee; learned blending and availability/minutes modeling remain separate experiments.
+
+### D13 — Enforce explicit scope, cutoffs, and freshness
+
+**Decision:** require explicit standard full-game scope, market identity, finite line, aware start time, and a supported pregame horizon. Recheck a received-board age of at most five minutes and the one-minute pre-tip cutoff after analysis. Reject wrong-season/stale/future context; retain reasons and base research analytics. Use the supplied target team, with provenance, rather than silently relying on the old team. Inputs missing required endpoint fields fail clearly.
+
+**Why:** a successful HTTP response alone does not make a recommendation timely or prove the scope of a market. Current defaults are versioned conservative operational limits, not optimized predictive thresholds. The target team is provider metadata, not a newly implemented official roster/availability service. Received-at age is not an asserted provider pricing timestamp. The 21-day current/400-day prior age limits are recorded and can be evaluated later.
+
+### D14 — Collect the entire returned response before analysis; default to shadow
+
+**Decision:** persist the raw returned board first, then record every candidate as selected/pass/unsupported/error/deferred, including unchanged lines. Store immutable content-addressed input/analytics snapshots, source/policy/configuration hashes, and actual thresholds/flags. Shadow requires no Discord login and never writes legacy posted/graded/seen state. Explicit live mode retains the existing dispatcher with recorded intent and success-only seen updates. A limited analysis budget defers remaining candidates rather than dropping them.
+
+**Why:** selected-alert history cannot evaluate a new selection policy across skipped opportunities. Default shadow begins new-season evidence collection without treating this batch as delivery hardening or model promotion. JSONL and local content-addressed files fit the existing source-of-truth architecture; SQL schema/populations stay stable until a dedicated research-data import is designed.
+
+**Limits:** the existing 250-row provider request is retained. Pagination metadata identifies incomplete/unknown coverage; this is complete logging per returned response, not certified whole-provider coverage. A persisted board exposes an interrupted poll but does not implement automatic crash reconciliation. Discord send/write uncertainty and multi-writer archiving remain stage 4.
+
+### D15 — Fix context controls and bound network/cache behavior
+
+**Decision:** disabling opponent context returns zero before baseline computation. Forward normalized NBA player identity, target team, and season. Expire/version analytics caches and reuse short-lived player/season/date-cutoff logs across props. Stale context is excluded, and refreshed context writes atomically. Prediction-time play-type lookup is cache-only, with explicit baseline fallback; offline fixtures never fetch. Stop after a 403, respect a longer 429 Retry-After, and bound provider requests to fifteen seconds.
+
+**Why:** fixing the ID mismatch would otherwise activate a large network fan-out inside a sixty-second prop subprocess. Cached-only advanced context makes that behavior explicit until a bounded refresh worker exists. Errors must remain errors, rather than masquerading as an empty new season. These controls improve reproducibility and failure handling without claiming to remove provider access restrictions.
+
+**Bounded live evidence:** October 25 checks returned a successful 2026–27 NBA player log (two rows with the expected fields) and a successful thirty-team current-season context build. PrizePicks returned 403 on its first request; the shadow collector recorded failure and entered cooldown. No Discord messages or history rewrites were performed. Full verification logs and health responses are under ignored `reports/season_readiness*`; operating instructions and remaining limits are in `docs/SEASON_READINESS.md`.
+
+**Final verification:** syntax/compile checks and 151 tests passed: 107 existing, 25 Python readiness, and 19 Node collection. Tests cover source/season/clock/field failures, provisional backfill, cache expiry, disabled features, policy mismatches, incomplete provider coverage, storage-before-delivery, and a credential-free offline Node→Python→snapshot workflow. All eight original active/archive JSONL hashes still match the preserved pre-repair snapshot. This verification did not relabel real history or send live Discord messages.

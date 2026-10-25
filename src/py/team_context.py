@@ -14,10 +14,11 @@ from nba_api.stats.endpoints import leaguegamelog
 
 from prop_utils import CURRENT_SEASON, FANTASY_SCORING_VERSION, STAT_MAP, compute_game_total
 from playtype_context import compute_playtype_bias
+from season_policy import POLICY, LEAGUE_ZONE, resolve_season
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DATA_ACTIVE_DIR = BASE_DIR / "data" / "active"
-TEAM_CONTEXT_FILE = str(DATA_ACTIVE_DIR / "teamContextCache.json")
+TEAM_CONTEXT_FILE = os.getenv("CONTEXT_CACHE_FILE") or str(DATA_ACTIVE_DIR / "teamContextCache.json")
 SOURCE_LABEL = "official_nba_leaguegamelog"
 
 ALLOWANCE_KEYS = [
@@ -165,8 +166,10 @@ def parse_iso_datetime(value):
 def parse_game_hint(game_hint):
     if not game_hint:
         return None
-    tokens = re.findall(r"[A-Z]{2,4}", str(game_hint).upper())
-    return tokens[0] if tokens else None
+    value = re.sub(r"^(?:@|VS\.?)\s*", "", str(game_hint).upper().strip())
+    tokens = re.findall(r"[A-Z]{2,4}", value)
+    token = tokens[0] if tokens else None
+    return {"PHO": "PHX", "GS": "GSW", "NY": "NYK", "NO": "NOP", "SA": "SAS"}.get(token, token)
 
 
 def parse_team_from_matchup(matchup):
@@ -237,7 +240,8 @@ def blend_metric_dicts(season_metrics, last10_metrics):
     }
 
 
-def fetch_team_game_log(season=CURRENT_SEASON, retries=3):
+def fetch_team_game_log(season=None, retries=3):
+    season = season or resolve_season()
     last_error = None
     for attempt in range(retries):
         try:
@@ -247,6 +251,7 @@ def fetch_team_game_log(season=CURRENT_SEASON, retries=3):
                 season_type_all_star="Regular Season",
                 player_or_team_abbreviation="T",
                 timeout=30,
+                date_to_nullable=(datetime.now(LEAGUE_ZONE).date() - timedelta(days=1)).strftime("%m/%d/%Y"),
             )
             df = endpoint.get_data_frames()[0].copy()
             if df.empty:
@@ -308,7 +313,8 @@ def attach_opponent_rows(df):
     return merged[merged["TEAM_ID"] != merged["OPP_TEAM_ID"]].copy()
 
 
-def build_team_context_cache(season=CURRENT_SEASON):
+def build_team_context_cache(season=None):
+    season = season or resolve_season()
     team_games = attach_opponent_rows(fetch_team_game_log(season=season))
     teams = {}
 
@@ -323,6 +329,7 @@ def build_team_context_cache(season=CURRENT_SEASON):
         blended_allowance = blend_metric_dicts(season_allowance, last10_allowance)
 
         teams[team_abbrev] = {
+            "gamesPlayed": len(ordered),
             "teamName": ordered.iloc[0]["TEAM_NAME"],
             "pace": {
                 "season": season_pace,
@@ -355,6 +362,7 @@ def build_team_context_cache(season=CURRENT_SEASON):
         }
 
     cache = {
+        "policyVersion": POLICY["version"],
         "generatedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "season": season,
         "source": SOURCE_LABEL,
@@ -377,9 +385,8 @@ def build_team_context_cache(season=CURRENT_SEASON):
 
 
 def save_team_context_cache(cache, path=TEAM_CONTEXT_FILE):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf8") as handle:
-        json.dump(cache, handle, indent=2)
+    from prediction_inputs import atomic_json
+    atomic_json(path, cache)
 
 
 def load_team_context_cache(path=TEAM_CONTEXT_FILE):
@@ -503,7 +510,12 @@ def compute_opponent_bias(
     team_name_map=None,
     enabled=True,
     fantasy_scoring_version=None,
+    season=None,
+    allow_playtype=True,
+    playtype_refresh_allowed=True,
 ):
+    if not enabled:
+        return 0.0, {"disabled": True, "baselineBias": 0.0}
     allowance_key = get_allowance_key(stat_type)
     if allowance_key == "fantasy" and fantasy_scoring_version != FANTASY_SCORING_VERSION:
         return 0.0, {
@@ -530,10 +542,10 @@ def compute_opponent_bias(
 
     baseline_inputs["baselineBias"] = baseline_bias
 
-    if not enabled or not allowance_key:
+    if not allowance_key:
         return baseline_bias, baseline_inputs
 
-    if not ENABLE_PLAYTYPE_OPPONENT_BIAS or allowance_key not in ("points", "assists", "threePM"):
+    if not allow_playtype or not ENABLE_PLAYTYPE_OPPONENT_BIAS or allowance_key not in ("points", "assists", "threePM"):
         return baseline_bias, baseline_inputs
 
     if not player_id:
@@ -555,6 +567,8 @@ def compute_opponent_bias(
         min_share=OPPONENT_PLAYTYPE_MIN_SHARE,
         min_poss=OPPONENT_PLAYTYPE_MIN_POSS,
         max_types=OPPONENT_PLAYTYPE_MAX_TYPES,
+        season=season or resolve_season(),
+        refresh_allowed=playtype_refresh_allowed,
     )
 
     if playtype_inputs.get("fallbackUsed"):
@@ -703,6 +717,9 @@ def compute_context_for_prop(
     enable_opponent=True,
     enable_rest=True,
     enable_role=True,
+    player_team_override=None,
+    allow_playtype=True,
+    playtype_refresh_allowed=True,
 ):
     if cache is None:
         return {
@@ -716,12 +733,12 @@ def compute_context_for_prop(
 
     teams = cache.get("teams", {})
     league_context = cache.get("league", {})
-    player_team = str(player_df.iloc[0].get("TEAM_ABBREVIATION") or "").upper()
+    player_team = str(player_team_override or player_df.iloc[0].get("TEAM_ABBREVIATION") or "").upper()
     if not player_team:
         player_team = parse_team_from_matchup(player_df.iloc[0].get("MATCHUP"))
     opponent_team = parse_game_hint(game_hint)
     scheduled_dt = parse_iso_datetime(start_time)
-    player_id = player_df.iloc[0].get("PLAYER_ID") if "PLAYER_ID" in player_df.columns else None
+    player_id = player_df.iloc[0].get("PLAYER_ID", player_df.iloc[0].get("Player_ID"))
     if player_id is not None:
         try:
             player_id = int(player_id)
@@ -759,6 +776,9 @@ def compute_context_for_prop(
         team_name_map=team_name_map,
         enabled=enable_opponent,
         fantasy_scoring_version=cache.get("fantasyScoringVersion"),
+        season=cache.get("season"),
+        allow_playtype=allow_playtype,
+        playtype_refresh_allowed=playtype_refresh_allowed,
     )
     rest_bias, rest_inputs = compute_rest_bias(
         stat_type,
