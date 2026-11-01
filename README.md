@@ -4,6 +4,8 @@ Discord bot for tracking PrizePicks NBA props, scoring both sides with Python an
 
 **Current-season preparation:** `npm start` now defaults to shadow collection. It records returned candidates, including passes/errors, without Discord login or legacy posting-state writes. Use `npm run collect:once` for one poll. See [season readiness and collection](docs/SEASON_READINESS.md) for explicit live opt-in, backfill policy, freshness gates, stored snapshots, and current limits.
 
+**Market coverage and scan explanations:** Node and Python now share a versioned stat registry. `Blocked Shots` resolves to `Blocks` throughout analysis, context, and grading. Scans report nonstandard offers, unsupported stats, data quality, quote expiry before/after analysis, and delivery outcomes separately. See [market names and scan reporting](docs/MARKET_REPORTING.md) for examples and counter definitions.
+
 ## What the project does
 
 - Collects PrizePicks NBA board snapshots and records decisions for all returned candidates, including passes, errors, and deferred analyses.
@@ -45,14 +47,11 @@ Required for explicit live Discord delivery:
 - `DISCORD_TOKEN`
 - `CHANNEL_ID`
 
-Optional PrizePicks fetch helpers:
+The initial October 31, 2026 direct-feed diagnostic returned HTTP 403 with a DataDome access challenge and no board data. A later private session refresh restored the tested local feed path, as described below. The October 25 NBA player-log/team-context checks succeeded. A cooldown controls request frequency; it does not solve an access challenge. `PRIZEPICKS_DEVICE_ID` and `PRIZEPICKS_COOKIE` remain supported; browser cookies should not be shared in chat.
 
-- `PRIZEPICKS_DEVICE_ID`
-- `PRIZEPICKS_COOKIE`
+Use `npm run feed:check` to make one feed-only request without Discord login or NBA analytics. It reports access challenges separately from rate limits and does not print challenge URLs or credentials. See [feed-access investigation](docs/FEED_ACCESS_INVESTIGATION.md) for evidence, alternative-provider coverage/pricing, and the optional vendor diagnostic.
 
-These are not strictly required, but they can help with fetch reliability if PrizePicks blocks or rate-limits anonymous traffic.
-
-The bounded October 25, 2026 checks passed current-season NBA player-log and team-context requests, while PrizePicks returned HTTP 403. Full live operation remains unverified; shadow mode records provider failures and applies cooldowns. Optional headers/cookies do not guarantee feed access.
+A subsequent normal Chrome navigation returned 908 projections, including 187 standard lines. After a user-supplied cookie refresh, the standalone Node client successfully retrieved 1,011 projections. A bounded shadow cycle analyzed one candidate with no analytics errors or Discord delivery; current-season data-quality gates correctly prevented its selection. This restores the tested local feed path, while long-term session lifetime and cloud access remain unverified. The collector now resolves full-game duration from the related `duration` resource as well as an explicit attribute; missing, partial, conflicting, or ambiguous evidence remains unsupported. See [session recovery](docs/FEED_ACCESS_INVESTIGATION.md#session-recovery-follow-up) for private cookie refresh and one-shot testing.
 
 ## Project layout
 
@@ -63,7 +62,7 @@ Source code now lives under `src/js/` and `src/py/`, while generated state and r
 - `src/py/`
   - Python analytics, grading, projection, and context helpers
 - `config/`
-  - shared, versioned season/readiness policy
+  - shared, versioned season/readiness policy and stat-market registry
 - `docs/`
   - SQL and current-season collection guides
 - `tests/`
@@ -93,6 +92,15 @@ Main active files:
 ## Commands
 
 ### Main workflow
+
+- `npm run feed:check`
+  - Checks the direct PrizePicks feed once; no Discord login, NBA calls, or posted/graded/seen-state writes. It may create a missing local device-ID cache. A nonzero exit means access or response validation failed.
+
+- `npm run feed:check:odds`
+  - Optional The Odds API evaluation using `THE_ODDS_API_KEY` from `.env`. Checks one future NBA game and three PrizePicks markets, at most two HTTP calls and up to three odds credits under the documented billing model. It does not switch the bot's feed or post alerts. Without a key, it sends no requests.
+
+- `npm run session:update`
+  - Prompts for a current Cookie request-header value using hidden input, validates it, backs up `.env` under ignored `data/active/session_backups/`, and atomically updates only the cookie setting. Sends no requests. Never pass a cookie as a command argument or paste it into chat; restart the bot after a successful refresh.
 
 - `npm start`
   - Begins shadow collection by default (`BOT_MODE=shadow`).

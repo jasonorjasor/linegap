@@ -1,11 +1,13 @@
-require('dotenv').config();
-const { Client, GatewayIntentBits, EmbedBuilder } = require('discord.js');
+require('dotenv').config({ quiet: true });
+const { Client, Events, GatewayIntentBits, EmbedBuilder } = require('discord.js');
 const fetch = require('node-fetch');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { POLICY, POLICY_HASH, digest, timestamp, seasonForTime, contextIsStale, collectFeed, researchStore } = require('./collection');
+const { POLICY, POLICY_HASH, digest, timestamp, seasonForTime, contextIsStale, collectFeed, researchStore, marketScopeDetails, formatPollSummary } = require('./collection');
+const { canonicalStatType, STAT_MARKET_VERSION, STAT_MARKET_HASH } = require('./stat_markets');
+const { createPrizePicksClient, safeFailure } = require('./prizepicks_feed');
 
 const REQUIRED_ENV_VARS = ['DISCORD_TOKEN', 'CHANNEL_ID'];
 const LOG_LEVELS = { error: 0, warn: 1, info: 2, debug: 3 };
@@ -34,16 +36,6 @@ let TEAM_CONTEXT_CACHE_FILE = path.resolve(process.env.CONTEXT_CACHE_FILE || pat
 const PRIZEPICKS_DEVICE_ID_FILE = path.join(ACTIVE_DATA_DIR, 'prizepicksDeviceId.json');
 let prizePicksDeviceId = process.env.PRIZEPICKS_DEVICE_ID || null;
 const PRIZEPICKS_COOKIE = process.env.PRIZEPICKS_COOKIE || '';
-const PRIZEPICKS_URLS = [
-  'https://api.prizepicks.com/projections?league_id=7&per_page=250&single_stat=true',
-  'https://api.prizepicks.com/projections?league_id=7&per_page=250&single_stat=true&state=CA',
-  'https://api.prizepicks.com/projections?league_id=7&per_page=250&single_stat=true&game_mode=pickem',
-];
-const PRIZEPICKS_USER_AGENTS = [
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 13_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.3 Safari/605.1.15',
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0 Safari/537.36',
-];
 const PRIZEPICKS_HEADERS_BASE = {
   Accept: 'application/json, text/plain, */*',
   'Accept-Language': 'en-US,en;q=0.9',
@@ -60,15 +52,15 @@ const PRIZEPICKS_HEADERS_BASE = {
   'Sec-CH-UA-Platform': '"Windows"',
 };
 const PRIZEPICKS_BACKOFF_MS = parsePositiveInteger(process.env.PRIZEPICKS_BACKOFF_MS, 300000);
-let prizePicksBackoffUntil = 0;
-let prizePicksUaIndex = 0;
+const prizePicksClient = createPrizePicksClient({ fetch, headers: buildPrizePicksHeaders, backoffMs: PRIZEPICKS_BACKOFF_MS });
 
 let client = null;
 let collectionOptions = null;
 
 function buildPrizePicksHeaders() {
   prizePicksDeviceId = prizePicksDeviceId || loadPrizePicksDeviceId();
-  const ua = PRIZEPICKS_USER_AGENTS[prizePicksUaIndex % PRIZEPICKS_USER_AGENTS.length];
+  // Retain the original first request signature; do not rotate identities after a denial.
+  const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36';
   const cookieHeader = PRIZEPICKS_COOKIE ? { Cookie: PRIZEPICKS_COOKIE } : {};
   return {
     ...PRIZEPICKS_HEADERS_BASE,
@@ -718,60 +710,8 @@ function buildEmbed(playerName, attr, lineChangeText, analytics, decision) {
 }
 
 async function fetchPrizePicksData() {
-  if (Date.now() < prizePicksBackoffUntil) {
-    const waitSeconds = Math.ceil((prizePicksBackoffUntil - Date.now()) / 1000);
-    throw new Error(`PrizePicks backoff active for ${waitSeconds}s.`);
-  }
-
   log('info', 'prizepicks', 'Fetching latest props.');
-  let sawForbidden = false;
-  let lastError = null;
-
-  for (const url of PRIZEPICKS_URLS) {
-    const response = await fetch(url, {
-      headers: buildPrizePicksHeaders(),
-      timeout: 15000,
-    });
-    if (response.ok) {
-      return response.json();
-    }
-    let bodySnippet = '';
-    try {
-      const text = await response.text();
-      bodySnippet = text ? text.slice(0, 160).replace(/\s+/g, ' ').trim() : '';
-      if (bodySnippet) {
-        log('warn', 'prizepicks', `Non-OK response body (truncated): ${bodySnippet}`);
-      }
-      if (text && /cloudflare|cf_clearance|attention required/i.test(text)) {
-        log('warn', 'prizepicks', 'Response looks like a Cloudflare challenge. You may need a valid PRIZEPICKS_COOKIE from a browser session.');
-      }
-    } catch (error) {
-      // ignore response body parse errors
-    }
-    log('warn', 'prizepicks', `PrizePicks request failed with status ${response.status} for ${url}.`);
-    if (response.status === 403) {
-      sawForbidden = true;
-      prizePicksUaIndex = (prizePicksUaIndex + 1) % PRIZEPICKS_USER_AGENTS.length;
-      lastError = new Error('PrizePicks request blocked (403).');
-      break;
-    }
-    if (response.status === 429) {
-      const retryAfter = response.headers.get('retry-after');
-      const seconds = Number(retryAfter);
-      const delay = retryAfter && Number.isFinite(seconds) ? Math.max(0, seconds * 1000)
-        : Math.max(0, Date.parse(retryAfter) - Date.now()) || PRIZEPICKS_BACKOFF_MS;
-      prizePicksBackoffUntil = Date.now() + Math.max(PRIZEPICKS_BACKOFF_MS, delay);
-      throw new Error('PrizePicks rate limited (429); cooldown active.');
-    }
-    lastError = new Error(`PrizePicks request failed with status ${response.status}.`);
-  }
-
-  if (sawForbidden) {
-    prizePicksBackoffUntil = Date.now() + PRIZEPICKS_BACKOFF_MS;
-    throw new Error(`PrizePicks request blocked (403). Backing off for ${Math.round(PRIZEPICKS_BACKOFF_MS / 60000)}m.`);
-  }
-
-  throw lastError || new Error('PrizePicks request failed without a response.');
+  return prizePicksClient.getBoard();
 }
 
 async function resolveChannel() {
@@ -801,16 +741,17 @@ function buildAlertId(propId, postedAt, line, recommendedSide) {
   return [propId, postedAt, line, recommendedSide].join('|');
 }
 
-function buildPostedAlertRecord({ propId, playerName, attr, lineChangeText, decision, analytics }) {
+function buildPostedAlertRecord({ propId, playerName, attr, lineChangeText, decision, analytics, marketProjection, marketIncluded }) {
   const postedAt = new Date().toISOString();
-  const duration = String(attr.duration || '').toLowerCase();
-  const marketScope = ['full_game', 'full', 'game'].includes(duration) ? 'full_game' : 'unknown';
+  const scope = marketScopeDetails(marketProjection || { attributes: attr }, marketIncluded || []);
   return {
     alertId: buildAlertId(propId, postedAt, attr.line_score, decision.recommendation),
     postedAt,
     propId,
     playerName,
     statType: attr.stat_type,
+    canonicalStatType: canonicalStatType(attr.stat_type),
+    statMarketVersion: STAT_MARKET_VERSION,
     line: attr.line_score,
     lineChangeText,
     recommendedSide: decision.recommendation,
@@ -819,8 +760,9 @@ function buildPostedAlertRecord({ propId, playerName, attr, lineChangeText, deci
     game: attr.description || null,
     startTime: attr.start_time || null,
     league: 'NBA',
-    marketScope,
+    ...scope,
     marketScopeSource: 'nba_league_7_feed',
+    marketScopeEvidenceSource: scope.marketScopeSource,
     nbaPlayerId: analytics.nbaPlayerId,
     modelVersion: analytics.modelVersion,
     policyHash: analytics.policyHash,
@@ -918,9 +860,9 @@ function parseCollectionOptions(argv = process.argv.slice(2)) {
 }
 
 function buildModelConfig() {
-  const sources = ['src/js/index.js', 'src/js/collection.js', 'src/py/nba_stats.py', 'src/py/prediction_inputs.py',
+  const sources = ['src/js/index.js', 'src/js/collection.js', 'src/js/prizepicks_feed.js', 'src/js/stat_markets.js', 'config/stat_markets.json', 'src/py/stat_markets.py', 'src/py/nba_stats.py', 'src/py/prediction_inputs.py',
     'src/py/season_policy.py', 'src/py/prop_utils.py', 'src/py/team_context.py', 'src/py/playtype_context.py'];
-  return { version: POLICY.version, policyHash: POLICY_HASH,
+  return { version: POLICY.version, policyHash: POLICY_HASH, statMarketVersion: STAT_MARKET_VERSION, statMarketHash: STAT_MARKET_HASH,
     sourceHash: digest(sources.map(file => [file, fs.readFileSync(path.join(BASE_DIR, file), 'utf8')])),
     minimumScore: MIN_RECOMMENDATION_SCORE, minimumSample: MIN_SAMPLE_SIZE,
     bestBetScore: BEST_BET_SCORE, watchlistScore: WATCHLIST_SCORE,
@@ -956,7 +898,8 @@ async function fetchPrizePicksProps() {
         const embed = buildEmbed(quote.playerName, quote.rawAttributes, text, analytics, record.researchDecision);
         const message = await channel.send({ embeds: [embed] });
         const posted = buildPostedAlertRecord({ propId: quote.propId, playerName: quote.playerName,
-          attr: quote.rawAttributes, lineChangeText: text, decision: record.researchDecision, analytics });
+          attr: quote.rawAttributes, lineChangeText: text, decision: record.researchDecision, analytics,
+          marketProjection: feed.data.find(row => String(row?.id || '') === quote.propId), marketIncluded: feed.included || [] });
         posted.discordMessageId = message.id;
         posted.research = { pollId: record.pollId, candidateId: record.candidateId,
           feedSnapshotId: record.feedSnapshotId, analyticsSnapshotId: record.analyticsSnapshotId };
@@ -966,10 +909,12 @@ async function fetchPrizePicksProps() {
         await sleep(SEND_DELAY_MS);
         return { delivered: true, messageId: message.id, alertId: posted.alertId };
       } });
-    log('info', 'poll', JSON.stringify(result));
+    for (const line of formatPollSummary(result)) log('info', 'poll', line);
+    log('debug', 'poll', JSON.stringify(result));
     return result;
   } catch (error) {
-    store.append({ eventType: 'poll_failed', observedAt, mode: options.mode, error: error.message });
+    store.append({ eventType: 'poll_failed', observedAt, mode: options.mode, error: error.message,
+      ...(error.details ? { providerFailure: safeFailure(error) } : {}) });
     throw error;
   }
 }
@@ -1016,7 +961,7 @@ async function bootstrap() {
   }
   validateEnv();
   client = new Client({ intents: [GatewayIntentBits.Guilds] });
-  client.once('ready', async () => {
+  client.once(Events.ClientReady, async () => {
     log('info', 'startup', `Bot online as ${client.user.tag}.`);
     if (collectionOptions.once) {
       try { await runPollCycle(); }
@@ -1033,6 +978,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  fetchPrizePicksData,
   parseCollectionOptions,
   buildModelConfig,
   buildPostedAlertRecord,

@@ -66,6 +66,8 @@ Default root: `data/active/research/`; override with `RESEARCH_DATA_DIR` or `--o
 
 The full returned board is stored before analysis. Every returned candidate receives `selected`, `pass`, `unsupported`, `error`, or `deferred`. Shadow `selected` means a qualified research decision, not delivery. Provisional records retain the ungated `researchDecision` alongside readiness reasons.
 
+Reporting version 2 adds primary and overlapping rejection reasons, before/after-analysis quote expiry, and separate delivery outcomes. Node/Python share `config/stat_markets.json`, including the `Blocked Shots` alias. See [market names and scan reporting](MARKET_REPORTING.md) for counter definitions and verification.
+
 Records retain source-code hash, policy/hash, actual thresholds/flags, NBA player identity, source season/counts, fetched-at timestamps, and hashes. Analytics snapshots include every selected game and the exact accepted context; live posted records retain snapshot references.
 
 Coverage means all quotes in the returned response, not a certified complete provider universe. `providerCoverage` retains total/pagination metadata and explicit incomplete/unknown status. The existing `per_page=250` request remains; a multi-page adapter awaits verification of the live provider contract.

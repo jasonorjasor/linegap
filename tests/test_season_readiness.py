@@ -219,10 +219,11 @@ class SeasonReadinessTests(unittest.TestCase):
         self.assertFalse(analytics['dataQuality']['liveEligible'])
         self.assertEqual(analytics['projectionConfidenceBand'], 'fragile')
 
-    def test_cli_unsupported_endpoint_fields_are_explicit(self):
+    def test_cli_missing_endpoint_fields_are_explicit(self):
         result = self.run_cli(fixture(), stat='Blocked Attempts')
         self.assertFalse(result['success'])
-        self.assertEqual(result['errorCode'], 'unsupported_stat')
+        self.assertEqual(result['errorCode'], 'missing_stat_fields')
+        self.assertIn('BLKA', result['error'])
 
     def test_cli_stale_context_is_excluded_from_calculation(self):
         cache = {'season': '2025-26', 'policyVersion': POLICY['version'], 'generatedAt': AS_OF, 'teams': {}}

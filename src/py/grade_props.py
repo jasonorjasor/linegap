@@ -22,7 +22,8 @@ from prop_history import (
     jsonl_snapshot,
 )
 
-from prop_utils import CURRENT_SEASON, FANTASY_SCORING_VERSION, STAT_MAP, compute_game_total, find_player, get_game_log
+from prop_utils import CURRENT_SEASON, FANTASY_SCORING_VERSION, compute_game_total, find_player, get_game_log
+from stat_markets import get_stat_config
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DATA_ACTIVE_DIR = BASE_DIR / "data" / "active"
@@ -236,7 +237,7 @@ def build_graded_record(
         **(match_metadata or {}),
         **(
             {"fantasyScoringVersion": FANTASY_SCORING_VERSION}
-            if final_value is not None and STAT_MAP.get(alert.get("statType"), {}).get("type") == "fantasy"
+            if final_value is not None and (get_stat_config(alert.get("statType")) or {}).get("type") == "fantasy"
             else {}
         ),
     }
@@ -267,7 +268,7 @@ def get_player_fetch(fetch_cache, player_name, season):
 
 def grade_alert(alert, fetch_result):
     stat_type = alert.get("statType")
-    stat_config = STAT_MAP.get(stat_type)
+    stat_config = get_stat_config(stat_type)
     if not stat_config:
         return build_graded_record(
             alert,

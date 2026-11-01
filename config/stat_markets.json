@@ -1,0 +1,271 @@
+{
+  "version": "stat-markets-v1",
+  "markets": {
+    "Points": {
+      "type": "simple",
+      "keys": [
+        "PTS"
+      ],
+      "aliases": []
+    },
+    "Rebounds": {
+      "type": "simple",
+      "keys": [
+        "REB"
+      ],
+      "aliases": []
+    },
+    "Offensive Rebounds": {
+      "type": "simple",
+      "keys": [
+        "OREB"
+      ],
+      "aliases": []
+    },
+    "Defensive Rebounds": {
+      "type": "simple",
+      "keys": [
+        "DREB"
+      ],
+      "aliases": []
+    },
+    "Assists": {
+      "type": "simple",
+      "keys": [
+        "AST"
+      ],
+      "aliases": []
+    },
+    "Steals": {
+      "type": "simple",
+      "keys": [
+        "STL"
+      ],
+      "aliases": []
+    },
+    "Blocks": {
+      "type": "simple",
+      "keys": [
+        "BLK"
+      ],
+      "aliases": [
+        "Blocked Shots"
+      ]
+    },
+    "Blocked Attempts": {
+      "type": "simple",
+      "keys": [
+        "BLKA"
+      ],
+      "aliases": []
+    },
+    "Turnovers": {
+      "type": "simple",
+      "keys": [
+        "TOV"
+      ],
+      "aliases": []
+    },
+    "Personal Fouls": {
+      "type": "simple",
+      "keys": [
+        "PF"
+      ],
+      "aliases": [
+        "Fouls"
+      ]
+    },
+    "Fouls Drawn": {
+      "type": "simple",
+      "keys": [
+        "PFD"
+      ],
+      "aliases": []
+    },
+    "Minutes": {
+      "type": "simple",
+      "keys": [
+        "MIN_FLOAT"
+      ],
+      "aliases": []
+    },
+    "3-PT Made": {
+      "type": "simple",
+      "keys": [
+        "FG3M"
+      ],
+      "aliases": [
+        "3-Pointers Made",
+        "3 Pointers Made"
+      ]
+    },
+    "3-PT Attempted": {
+      "type": "simple",
+      "keys": [
+        "FG3A"
+      ],
+      "aliases": [
+        "3-Pointers Attempted",
+        "3 Pointers Attempted"
+      ]
+    },
+    "FT Made": {
+      "type": "simple",
+      "keys": [
+        "FTM"
+      ],
+      "aliases": [
+        "Free Throws Made",
+        "Free Throws"
+      ]
+    },
+    "FT Attempted": {
+      "type": "simple",
+      "keys": [
+        "FTA"
+      ],
+      "aliases": [
+        "Free Throws Attempted"
+      ]
+    },
+    "Field Goals Made": {
+      "type": "simple",
+      "keys": [
+        "FGM"
+      ],
+      "aliases": [
+        "FG Made"
+      ]
+    },
+    "Field Goals Attempted": {
+      "type": "simple",
+      "keys": [
+        "FGA"
+      ],
+      "aliases": [
+        "FG Attempted"
+      ]
+    },
+    "Two Pointers Made": {
+      "type": "derived",
+      "formula": "2PM",
+      "aliases": [
+        "2-Pointers Made",
+        "2 Pointers Made"
+      ]
+    },
+    "Two Pointers Attempted": {
+      "type": "derived",
+      "formula": "2PA",
+      "aliases": [
+        "2-Pointers Attempted",
+        "2 Pointers Attempted"
+      ]
+    },
+    "Fantasy Score": {
+      "type": "fantasy",
+      "keys": [
+        "PTS",
+        "REB",
+        "AST",
+        "STL",
+        "BLK",
+        "TOV"
+      ],
+      "aliases": [
+        "Fantasy Points"
+      ]
+    },
+    "Pts+Rebs": {
+      "type": "simple",
+      "keys": [
+        "PTS",
+        "REB"
+      ],
+      "aliases": []
+    },
+    "Pts+Asts": {
+      "type": "simple",
+      "keys": [
+        "PTS",
+        "AST"
+      ],
+      "aliases": []
+    },
+    "Rebs+Asts": {
+      "type": "simple",
+      "keys": [
+        "REB",
+        "AST"
+      ],
+      "aliases": []
+    },
+    "Pts+Rebs+Asts": {
+      "type": "simple",
+      "keys": [
+        "PTS",
+        "REB",
+        "AST"
+      ],
+      "aliases": []
+    },
+    "Blks+Stls": {
+      "type": "simple",
+      "keys": [
+        "BLK",
+        "STL"
+      ],
+      "aliases": []
+    },
+    "Pts+Rebs+Asts+Stls": {
+      "type": "simple",
+      "keys": [
+        "PTS",
+        "REB",
+        "AST",
+        "STL"
+      ],
+      "aliases": []
+    },
+    "Pts+Rebs+Asts+Blks": {
+      "type": "simple",
+      "keys": [
+        "PTS",
+        "REB",
+        "AST",
+        "BLK"
+      ],
+      "aliases": []
+    },
+    "Pts+Rebs+Blks+Stls": {
+      "type": "simple",
+      "keys": [
+        "PTS",
+        "REB",
+        "BLK",
+        "STL"
+      ],
+      "aliases": []
+    },
+    "Pts+Asts+Blks+Stls": {
+      "type": "simple",
+      "keys": [
+        "PTS",
+        "AST",
+        "BLK",
+        "STL"
+      ],
+      "aliases": []
+    },
+    "Rebs+Asts+Blks+Stls": {
+      "type": "simple",
+      "keys": [
+        "REB",
+        "AST",
+        "BLK",
+        "STL"
+      ],
+      "aliases": []
+    }
+  }
+}

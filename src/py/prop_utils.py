@@ -9,6 +9,7 @@ import pandas as pd
 from nba_api.stats.static import players
 from nba_api.stats.endpoints import playergamelog
 from season_policy import resolve_season
+from stat_markets import STAT_MAP
 
 CURRENT_SEASON = resolve_season()  # Compatibility export; requests resolve at call time.
 # Version 1 omitted turnovers; version 2 follows the PrizePicks NBA scoring chart.
@@ -19,54 +20,7 @@ DEFAULT_GAME_LOG_SEASON_TYPES = (
     "Playoffs",
 )
 
-STAT_MAP = {
-    "Points": {"type": "simple", "keys": ["PTS"]},
-    "Rebounds": {"type": "simple", "keys": ["REB"]},
-    "Offensive Rebounds": {"type": "simple", "keys": ["OREB"]},
-    "Defensive Rebounds": {"type": "simple", "keys": ["DREB"]},
-    "Assists": {"type": "simple", "keys": ["AST"]},
-    "Steals": {"type": "simple", "keys": ["STL"]},
-    "Blocks": {"type": "simple", "keys": ["BLK"]},
-    "Blocked Attempts": {"type": "simple", "keys": ["BLKA"]},
-    "Turnovers": {"type": "simple", "keys": ["TOV"]},
-    "Personal Fouls": {"type": "simple", "keys": ["PF"]},
-    "Fouls": {"type": "simple", "keys": ["PF"]},
-    "Fouls Drawn": {"type": "simple", "keys": ["PFD"]},
-    "Minutes": {"type": "simple", "keys": ["MIN_FLOAT"]},
-    "3-PT Made": {"type": "simple", "keys": ["FG3M"]},
-    "3-Pointers Made": {"type": "simple", "keys": ["FG3M"]},
-    "3 Pointers Made": {"type": "simple", "keys": ["FG3M"]},
-    "3-PT Attempted": {"type": "simple", "keys": ["FG3A"]},
-    "3-Pointers Attempted": {"type": "simple", "keys": ["FG3A"]},
-    "3 Pointers Attempted": {"type": "simple", "keys": ["FG3A"]},
-    "FT Made": {"type": "simple", "keys": ["FTM"]},
-    "Free Throws Made": {"type": "simple", "keys": ["FTM"]},
-    "Free Throws": {"type": "simple", "keys": ["FTM"]},
-    "FT Attempted": {"type": "simple", "keys": ["FTA"]},
-    "Free Throws Attempted": {"type": "simple", "keys": ["FTA"]},
-    "Field Goals Made": {"type": "simple", "keys": ["FGM"]},
-    "FG Made": {"type": "simple", "keys": ["FGM"]},
-    "Field Goals Attempted": {"type": "simple", "keys": ["FGA"]},
-    "FG Attempted": {"type": "simple", "keys": ["FGA"]},
-    "Two Pointers Made": {"type": "derived", "formula": "2PM"},
-    "2-Pointers Made": {"type": "derived", "formula": "2PM"},
-    "2 Pointers Made": {"type": "derived", "formula": "2PM"},
-    "Two Pointers Attempted": {"type": "derived", "formula": "2PA"},
-    "2-Pointers Attempted": {"type": "derived", "formula": "2PA"},
-    "2 Pointers Attempted": {"type": "derived", "formula": "2PA"},
-    "Fantasy Score": {"type": "fantasy", "keys": ["PTS", "REB", "AST", "STL", "BLK", "TOV"]},
-    "Fantasy Points": {"type": "fantasy", "keys": ["PTS", "REB", "AST", "STL", "BLK", "TOV"]},
-    "Pts+Rebs": {"type": "simple", "keys": ["PTS", "REB"]},
-    "Pts+Asts": {"type": "simple", "keys": ["PTS", "AST"]},
-    "Rebs+Asts": {"type": "simple", "keys": ["REB", "AST"]},
-    "Pts+Rebs+Asts": {"type": "simple", "keys": ["PTS", "REB", "AST"]},
-    "Blks+Stls": {"type": "simple", "keys": ["BLK", "STL"]},
-    "Pts+Rebs+Asts+Stls": {"type": "simple", "keys": ["PTS", "REB", "AST", "STL"]},
-    "Pts+Rebs+Asts+Blks": {"type": "simple", "keys": ["PTS", "REB", "AST", "BLK"]},
-    "Pts+Rebs+Blks+Stls": {"type": "simple", "keys": ["PTS", "REB", "BLK", "STL"]},
-    "Pts+Asts+Blks+Stls": {"type": "simple", "keys": ["PTS", "AST", "BLK", "STL"]},
-    "Rebs+Asts+Blks+Stls": {"type": "simple", "keys": ["REB", "AST", "BLK", "STL"]},
-}
+# Compatibility lookup; definitions and aliases live in the shared registry.
 
 FANTASY_WEIGHTS = {
     "PTS": 1.0,

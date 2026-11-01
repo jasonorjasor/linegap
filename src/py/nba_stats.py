@@ -29,6 +29,7 @@ from team_context import (
 )
 from season_policy import POLICY, POLICY_HASH, aware_time, context_problem
 from prediction_inputs import prediction_sample, frame_records
+from stat_markets import canonical_stat_type, get_stat_config, STAT_MARKET_VERSION
 
 _UNSET_CACHE = object()
 
@@ -247,11 +248,12 @@ def build_reason_summary(
 
 def compute_analytics(df, stat_type, line, game_hint=None, start_time=None, *, context_cache=_UNSET_CACHE,
                       player_team=None, allow_playtype=True, playtype_refresh_allowed=True):
-    stat_config = STAT_MAP.get(stat_type)
+    stat_config = get_stat_config(stat_type)
     if not stat_config:
         raise ValueError(
-            f"Unknown stat type: '{stat_type}'. Add it to STAT_MAP in src/py/nba_stats.py."
+            f"Unknown stat type: '{stat_type}'. Review config/stat_markets.json."
         )
+    stat_type = canonical_stat_type(stat_type)
 
     game_dates = list(df["GAME_DATE_DT"])
     rest_days = compute_rest_days(game_dates)
@@ -752,9 +754,12 @@ def main():
     parser.add_argument("--game-log-cache", default=str(Path(__file__).resolve().parents[2] / "data/active/research/game_logs"))
     parser.add_argument("--game-logs", help="Offline normalized input; missing player/season never falls back to network")
     args = parser.parse_args()
+    source_stat_type = args.stat_type
     try:
-        if args.stat_type not in STAT_MAP:
+        canonical_stat = canonical_stat_type(args.stat_type)
+        if canonical_stat is None:
             raise ValueError(f"Unknown stat type: {args.stat_type}")
+        args.stat_type = canonical_stat
         if not np.isfinite(args.line) or args.line < 0:
             raise ValueError("Line must be finite and nonnegative")
         now = datetime.now(UTC)
@@ -819,6 +824,8 @@ def main():
             "success": True,
             "playerName": full_name,
             "statType": args.stat_type,
+            "sourceStatType": source_stat_type,
+            "statMarketVersion": STAT_MARKET_VERSION,
             "line": args.line,
             "analytics": result,
         }, allow_nan=False))
@@ -827,7 +834,8 @@ def main():
         print(json.dumps({
             "success": False,
             "error": str(exc),
-            "errorCode": "unsupported_stat" if "Unknown stat type" in str(exc) or "endpoint field" in str(exc) else "input_unavailable",
+            "errorCode": ("unsupported_stat" if "Unknown stat type" in str(exc) else
+                          "missing_stat_fields" if "endpoint field" in str(exc) else "input_unavailable"),
         }))
         sys.exit(1)
 

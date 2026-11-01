@@ -15,6 +15,7 @@ from nba_api.stats.endpoints import leaguegamelog
 from prop_utils import CURRENT_SEASON, FANTASY_SCORING_VERSION, STAT_MAP, compute_game_total
 from playtype_context import compute_playtype_bias
 from season_policy import POLICY, LEAGUE_ZONE, resolve_season
+from stat_markets import canonical_stat_type
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DATA_ACTIVE_DIR = BASE_DIR / "data" / "active"
@@ -467,7 +468,7 @@ def _percent_delta(current, baseline):
 
 
 def get_allowance_key(stat_type):
-    return ALLOWANCE_MAP.get(stat_type)
+    return ALLOWANCE_MAP.get(canonical_stat_type(stat_type) or stat_type)
 
 
 def compute_pace_bias(stat_type, team_context, opponent_context, enabled=True):
@@ -721,6 +722,7 @@ def compute_context_for_prop(
     allow_playtype=True,
     playtype_refresh_allowed=True,
 ):
+    stat_type = canonical_stat_type(stat_type) or stat_type
     if cache is None:
         return {
             "paceBias": 0.0,

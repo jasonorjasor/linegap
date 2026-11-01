@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { POLICY, POLICY_HASH, collectFeed, researchStore, contextIsStale } = require('../src/js/collection');
+const { POLICY, POLICY_HASH, collectFeed, researchStore, contextIsStale, quoteDetails, formatPollSummary } = require('../src/js/collection');
 const { parseCollectionOptions, buildPostedAlertRecord } = require('../src/js/index');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -169,6 +169,123 @@ test('missing duration is never persisted as confirmed full-game scope', () => {
   assert.equal(record.marketScope, 'unknown');
 });
 
+function relatedFeed(name = 'Full', attributes = {}) {
+  const data = feed({ duration: undefined, ...attributes });
+  data.data[0].relationships.duration = { data: { type: 'duration', id: '11' } };
+  data.included.push({ type: 'duration', id: '11', attributes: { name } });
+  return data;
+}
+
+test('current provider duration relationship admits a supported full-game quote', async () => {
+  const { calls, summary, store } = await run({ feed: relatedFeed() });
+  assert.equal(calls, 1); assert.equal(summary.selected, 1);
+  assert.equal(store.events[1].quote.marketScopeSource, 'included_duration_relationship');
+  assert.equal(store.events[1].quote.durationEvidence.resourceName, 'Full');
+});
+
+test('missing, partial and unknown related durations stay unsupported', async () => {
+  for (const name of ['1H', '2H', '1Q', 'mystery', null]) {
+    const { calls, summary } = await run({ feed: relatedFeed(name) });
+    assert.equal(calls, 0); assert.equal(summary.unsupported, 1);
+  }
+  const data = relatedFeed(); data.included = data.included.filter(row => row.type !== 'duration');
+  assert.equal((await run({ feed: data })).calls, 0);
+});
+
+test('contradictory and duplicate duration evidence fails closed', async () => {
+  const cases = [relatedFeed('1H', { duration: 'full_game' }), relatedFeed('Full', { duration: 'first_half' })];
+  const duplicate = relatedFeed(); duplicate.included.push({ type: 'duration', id: '11', attributes: { name: 'Full' } });
+  const wrongType = relatedFeed(); wrongType.data[0].relationships.duration.data.type = 'stat_type';
+  const unresolved = relatedFeed('Full', { duration: 'full_game' }); unresolved.included.pop();
+  for (const data of [...cases, duplicate, wrongType, unresolved]) assert.equal((await run({ feed: data })).calls, 0);
+});
+
+test('posted scope retains the same relationship evidence used during analysis', () => {
+  const data = relatedFeed(); const projection = data.data[0];
+  const quote = quoteDetails(projection, data.included);
+  const record = buildPostedAlertRecord({ propId: quote.propId, playerName: quote.playerName, attr: projection.attributes,
+    decision: { recommendation: 'over' }, analytics: {}, marketProjection: projection, marketIncluded: data.included });
+  assert.equal(record.marketScope, 'full_game');
+  assert.equal(record.marketScopeSource, 'nba_league_7_feed');
+  assert.equal(record.marketScopeEvidenceSource, quote.marketScopeSource);
+  assert.deepEqual(record.durationEvidence, quote.durationEvidence);
+  assert.equal(projection.attributes.duration, undefined);
+});
+
+test('provider stat alias reaches analysis canonically while retaining the raw label', async () => {
+  let received;
+  const { summary, store } = await run({ feed: feed({ stat_type: 'Blocked Shots' }),
+    analyze: async quote => { received = quote; return analytics(); } });
+  assert.equal(summary.analyzed, 1); assert.equal(summary.selected, 1);
+  assert.equal(received.statType, 'Blocks'); assert.equal(received.sourceStatType, 'Blocked Shots');
+  assert.equal(store.events[1].quote.rawAttributes.stat_type, 'Blocked Shots');
+  const posted = buildPostedAlertRecord({ propId: 'p', playerName: 'Test', attr: received.rawAttributes,
+    decision: { recommendation: 'over' }, analytics: {} });
+  assert.equal(posted.statType, 'Blocked Shots'); assert.equal(posted.canonicalStatType, 'Blocks');
+});
+
+test('unsupported stats are rejected before Python and do not consume the analysis budget', async () => {
+  const data = feed({ stat_type: 'Dunks' });
+  data.data.push({ ...feed().data[0], id: 'supported' });
+  const { calls, summary, store } = await run({ feed: data, maxAnalyses: 1 });
+  assert.equal(calls, 1); assert.equal(summary.unsupported, 1); assert.equal(summary.selected, 1);
+  assert.deepEqual(summary.unsupportedStats, { Dunks: 1 });
+  assert.equal(store.events[1].reasonCode, 'unsupported_stat');
+});
+
+test('stale nonstandard markets retain both reasons without inflating missed-standard coverage', async () => {
+  const data = feed({ odds_type: 'demon' }, [
+    { ...feed().data[0], id: 'standard' },
+    { ...feed({ stat_type: 'Dunks' }).data[0], id: 'dunks' },
+  ]);
+  const { calls, summary, store } = await run({ feed: data, now: () => CLOCK + 301000 });
+  assert.equal(calls, 0); assert.equal(summary.unsupported, 2); assert.equal(summary.pass, 1);
+  assert.deepEqual(summary.unsupportedOddsTypes, { demon: 1 });
+  assert.equal(summary.freshness.beforeAnalysis, 1);
+  assert.equal(summary.additionalReasons.observation_stale_or_invalid, 2);
+  assert.deepEqual(store.events[1].reasonCodes, ['unsupported_odds_type', 'observation_stale_or_invalid']);
+  assert.equal(Object.values(summary.reasons).reduce((a, b) => a + b, 0), summary.fetched);
+});
+
+test('summary distinguishes expiry before and after analysis and score-qualified exclusions', async () => {
+  let time = CLOCK;
+  const data = feed({}, [{ ...feed().data[0], id: 'later' }]);
+  const { summary } = await run({ feed: data, now: () => time,
+    analyze: async () => { time += 301000; return analytics({ dataQuality: { liveEligible: false, reasons: ['prior_season_backfill'] } }); } });
+  assert.equal(summary.analyzed, 1); assert.equal(summary.pass, 2);
+  assert.deepEqual(summary.freshness, { beforeAnalysis: 1, afterAnalysis: 1 });
+  assert.equal(summary.scoreQualifiedButBlocked, 1);
+  assert.deepEqual(summary.qualityReasons, { prior_season_backfill: 1 });
+});
+
+test('quality reasons overlap but count each candidate once per reason', async () => {
+  const { summary, store } = await run({ analyze: async () => analytics({ dataQuality: { liveEligible: false,
+    reasons: ['insufficient_current_season_games', 'prior_season_backfill', 'prior_season_backfill'] } }) });
+  assert.equal(summary.pass, 1); assert.equal(summary.reasons.data_quality, 1);
+  assert.deepEqual(summary.qualityReasons, { insufficient_current_season_games: 1, prior_season_backfill: 1 });
+  assert.equal(summary.scoreQualifiedButBlocked, 1);
+  assert.equal(store.events[1].researchDecision.score, 8);
+  const text = formatPollSummary(summary).join('\n');
+  assert.match(text, /data_quality=1/); assert.match(text, /overlapping/); assert.match(text, /Score-qualified/);
+});
+
+test('model passes get a stable code while keeping the original explanation', async () => {
+  const { summary, store } = await run({ decide: () => ({ shouldPost: false, skipReason: 'Score 6.1 below threshold' }) });
+  assert.equal(summary.reasons.model_pass, 1);
+  assert.equal(store.events[1].reason, 'Score 6.1 below threshold');
+  assert.equal(store.events[1].reasonCode, 'model_pass');
+});
+
+test('delivery attempt errors and duplicate skips are separate from selected counts', async () => {
+  const skipped = await run({ mode: 'live', deliver: async () => ({ delivered: false, reason: 'already_delivered' }) });
+  assert.equal(skipped.summary.selected, 1); assert.equal(skipped.summary.delivered, 0);
+  assert.equal(skipped.summary.delivery.skipped, 1);
+  assert.deepEqual(skipped.summary.delivery.skipReasons, { already_delivered: 1 });
+  const failed = await run({ mode: 'live', deliver: async () => { throw new Error('Discord unavailable'); } });
+  assert.equal(failed.summary.delivery.attempted, 1); assert.equal(failed.summary.delivery.failed, 1);
+  assert.equal(failed.summary.error, 0); assert.equal(failed.summary.selected, 1);
+});
+
 test('snapshot storage is repeatable and detects corrupt content', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-research-'));
   try {
@@ -189,7 +306,10 @@ test('offline shadow CLI runs Python end-to-end without credentials or legacy-st
       GAME_DATE: `2026-10-${String(24 - i).padStart(2, '0')}`, MATCHUP: 'LAL vs. DAL', MIN: 30,
       PTS: 30, REB: 5, AST: 4, STL: 1, BLK: 1, TOV: 2,
       FGM: 10, FGA: 20, FG3M: 3, FG3A: 8, FTA: 8, WL: 'W' }));
-    const data = feed({}, [{ ...feed().data[0], id: 'half', attributes: { ...feed().data[0].attributes, duration: 'first_half' } }]);
+    const data = feed({}, [
+      { ...feed().data[0], id: 'half', attributes: { ...feed().data[0].attributes, duration: 'first_half' } },
+      { ...feed().data[0], id: 'blocks', attributes: { ...feed().data[0].attributes, stat_type: 'Blocked Shots', line_score: 0.5 } },
+    ]);
     fs.writeFileSync(path.join(directory, 'feed.json'), JSON.stringify(data));
     fs.writeFileSync(path.join(directory, 'logs.json'), JSON.stringify({ fetchedAt: AS_OF,
       players: { 'Test Player|2026-27': { playerId: 123, games } } }));
@@ -201,9 +321,14 @@ test('offline shadow CLI runs Python end-to-end without credentials or legacy-st
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const events = fs.readFileSync(path.join(directory, 'output/events/2026-10-25.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
     const decisions = events.filter(e => e.eventType === 'candidate_decision');
-    assert.equal(decisions.length, 2);
+    assert.equal(decisions.length, 3);
     assert.equal(decisions[0].status, 'selected', JSON.stringify(decisions[0]) + result.stdout + result.stderr);
     assert.equal(decisions[1].status, 'unsupported');
+    assert.equal(decisions[2].status, 'selected', JSON.stringify(decisions[2]) + result.stdout + result.stderr);
+    assert.equal(decisions[2].quote.statType, 'Blocks');
+    assert.equal(decisions[2].quote.sourceStatType, 'Blocked Shots');
+    const blocksSnapshot = JSON.parse(fs.readFileSync(path.join(directory, 'output/snapshots', `${decisions[2].analyticsSnapshotId}.json`)));
+    assert.equal(blocksSnapshot.mean, 1);
     assert.equal(events.filter(e => e.eventType === 'candidate_delivery').length, 0);
     const snapshot = JSON.parse(fs.readFileSync(path.join(directory, 'output/snapshots', `${decisions[0].analyticsSnapshotId}.json`)));
     assert.equal(snapshot.nbaPlayerId, 123);
