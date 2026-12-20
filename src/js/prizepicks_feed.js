@@ -1,4 +1,4 @@
-// Feed transport and diagnostics. Never log response bodies, cookies, or challenge URLs.
+// Feed transport and diagnostics. Never log response bodies or challenge URLs.
 const DEFAULT_URL = 'https://api.prizepicks.com/projections?league_id=7&per_page=250&single_stat=true';
 const DEFAULT_BACKOFF_MS = 300000;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;

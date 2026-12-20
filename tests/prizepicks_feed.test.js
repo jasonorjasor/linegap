@@ -10,7 +10,7 @@ const board = { data: [{ id: 'test' }], included: [], meta: { total: 1 } };
 function setup(status, body, responseHeaders = {}) {
   let time = CLOCK;
   const requests = [];
-  const client = createPrizePicksClient({ now: () => time, headers: () => ({ Cookie: 'private-cookie' }),
+  const client = createPrizePicksClient({ now: () => time, headers: () => ({ 'X-Test-Secret': 'private-header' }),
     fetch: async (url, options) => {
       requests.push({ url, options });
       return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: responseHeaders });
@@ -35,7 +35,7 @@ test('DataDome denial produces useful redacted evidence, no URL variants or auto
     assert.equal(error.details.challenge, 'datadome');
     assert.equal(error.details.status, 403);
     assert.equal(error.details.retryAt, new Date(CLOCK + 300000).toISOString());
-    assert.doesNotMatch(JSON.stringify(safeFailure(error)), /secret-challenge|private-cookie|captcha-delivery/);
+    assert.doesNotMatch(JSON.stringify(safeFailure(error)), /secret-challenge|private-header|captcha-delivery/);
     return true;
   });
   await assert.rejects(client.getBoard(), error => error.code === 'provider_cooldown' && !error.details.requestSent);
