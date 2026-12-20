@@ -25,7 +25,7 @@ async function main() {
   }
   const { fetchPrizePicksData } = require('./index');
   const result = await checkFeed({ getBoard: fetchPrizePicksData });
-  console.log(JSON.stringify({ ...result.report, session: { cookieConfigured: Boolean(process.env.PRIZEPICKS_COOKIE) } }, null, 2));
+  console.log(JSON.stringify(result.report, null, 2));
   process.exitCode = result.exitCode;
 }
 
