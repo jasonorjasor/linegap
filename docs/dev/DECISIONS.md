@@ -67,7 +67,7 @@ Recorded September 30, 2026. Scope: repair-plan steps 2 and 3. Entries document 
 3. Projection/confrontation/grading report population repairs.
 4. SQLite schema migration, multi-file import, rebuild and validation.
 5. Fixture CLI tests, full local checks, full-history imports/reports to separate artifacts, repeat imports and database integrity checks.
-6. Update README/FIX_PLAN and this decision log with actual outcomes and remaining limits.
+6. Update README/REPAIR_PLAN and this decision log with actual outcomes and remaining limits.
 
 No original JSONL file is scheduled for mutation during verification. Live posting and model score-weight changes are outside this request.
 
@@ -152,47 +152,19 @@ Schema 2 already retains the complete grading JSON, so participation/settlement 
 
 **Final verification:** syntax/compile checks and 151 tests passed: 107 existing, 25 Python readiness, and 19 Node collection. Tests cover source/season/clock/field failures, provisional backfill, cache expiry, disabled features, policy mismatches, incomplete provider coverage, storage-before-delivery, and a credential-free offline Node→Python→snapshot workflow. All eight original active/archive JSONL hashes still match the preserved pre-repair snapshot. This verification did not relabel real history or send live Discord messages.
 
-## Feed access investigation — October 31, 2026
+## Prop feed — October 31, 2026, revised December 20, 2026
 
-### D16 — Diagnose denied access without treating cooldowns as a remedy
+### D16–D18, D20–D21 — Do not depend on a browser session
 
-**Decision:** use one canonical direct request, retain the original first-request headers for comparison, remove user-agent rotation and guessed state/game-mode fallback queries, classify response failures, honor longer Retry-After values, and store only safe failure metadata. Add a feed-only diagnostic and replace the main bot's deprecated Discord ready listener with `Events.ClientReady`.
+**Decision (December 20, 2026):** the bot sends one plain, honestly labeled request and stops when it is refused. The earlier saved-session approach, its settings and its tools were removed. A future live source must be a documented API used with the owner's own key. Until then, collection runs from a saved board file with `--feed`.
 
-**Why:** the observed 403 contains a DataDome challenge rather than a prop board. This does not establish ordinary rate limiting or a specific TLS/IP/location cause. Existing raw snippets exposed challenge identifiers; cookie advice was not a verified fix. A bounded request and clear diagnosis make the failure reviewable without introducing access workarounds. The direct October 31 check again returned 403/DataDome. Request pacing remains necessary but does not establish permission or access. Runtime cooldowns remain in-memory, not persistent across restarts.
-
-### D17 — Verify a vendor sample before changing feeds or hosting
-
-**Decision:** research documented providers and add an optional The Odds API sample diagnostic, limited to one event, three standard markets, and at most two calls. Require the user's own key, expose quota/freshness, redact credentials, and leave production feed selection unchanged. Do not create accounts, buy subscriptions, or activate a substitute provider. The investigation and primary sources are in [docs/FEED_ACCESS_INVESTIGATION.md](docs/FEED_ACCESS_INVESTIGATION.md).
-
-**Why:** free hosting does not solve data access. General free-tier marketing can omit PrizePicks or player props; paid coverage and request budgets need checking. The Odds API documents PrizePicks and a free test allowance, but there is no configured key to verify live entitlement. A newer independent service advertises free access and returned a clearly marked demo; that is not evidence of live coverage or dependable provenance. Any future adapter needs timestamps, pagination, explicit scope/tiers/sides, event identity, and shadow validation before live posting. No provider is assumed official or licensed merely because it advertises PrizePicks data.
-
-**Verification:** all syntax/compile checks and 175 tests passed (151 previous plus 24 feed/vendor regressions). Thirteen checked state/history files, including eight original JSONL sources and the SQLite analytics copy, retain their hashes. One direct live request returned 403/DataDome; the independent service's keyless endpoint returned only marked demo rows. The optional authenticated vendor command reported a missing key and sent zero requests. No accounts, subscriptions, Discord messages, production-provider switches, or historical rewrites were made. Evidence: `reports/feed_access_2026-10-31/`.
-
-### D18 — Correct the cookie audit and budget observations explicitly
-
-**Finding correction:** the initial hand-written `.env` inspection missed whitespace around `=` and incorrectly said no cookie was configured. Parsing with the same `dotenv` library as the application confirms a configured cookie. A mocked transport verifies it is sent exactly, without network calls or disclosure. The March 20 file-modification date does not prove expiry. The application retains a static startup cookie and does not update it from browser sessions or response cookies; the October 31 challenge therefore cannot be blamed on absent cookie plumbing. The investigation report is corrected; the real `.env` remains untouched.
-
-**Decision:** evaluate free collection against a target refresh latency, filtered board size, and monthly reserve, rather than treating credits as props or assuming a paid plan is required. A 600-row, three-page snapshot ten times/day for 30 days would use 900 of the independent vendor's advertised 1,000 requests, before validation of live coverage/freshness. Its stream reconnects after about 285 seconds, so continuous streaming is not a one-request/month shortcut. Cookie renewal or browser-based access remain unverified technical possibilities, not promised fixes. Details and calculated examples are in the investigation; safe evidence is `cookie_wiring_check.json` and `free_budget_analysis.json` under `reports/feed_access_2026-10-31/`.
+**Kept from the original work:** one canonical request with no fallback variants, clear failure types, longer `Retry-After` values honored, and no response bodies in logs. The optional The Odds API check is still there as a sample of a documented source.
 
 ### D19 — Follow observed schema without guessing full-game scope
 
-**Evidence:** normal navigation to the exact endpoint in the user's existing Chrome session returned 908 projections (187 standard) and a related `duration` record named Full, referenced by projection relationships. The response lacks the direct duration attribute expected by the collector. This establishes a browser data path and reveals a second problem independent of the Node 403. Browser control subsequently stopped because the tool could not verify the active URL; credentials were not exported and no further UI actions were issued.
+**Evidence:** a saved board of 908 projections (187 standard) contained a related `duration` record named Full, referenced by projection relationships. The response lacks the direct duration attribute expected by the collector.
 
 **Decision:** resolve explicit or linked duration through one shared helper; retain provenance in research quotes and posted alerts. Reject conflicting, partial, missing, or ambiguous declared relationships. Do not hardcode duration ID 11 as full game or rewrite old history. The actual included name is the evidence. Repairing access without this parser change would leave valid full-game candidates incorrectly unsupported.
-
-### D20 — Make session renewal private, reversible, and separately testable
-
-**Decision:** provide a hidden-input local `session:update` command with strict validation, lossless dotenv round-trip checks, an ignored private backup, and atomic replacement of only the cookie setting. Do not accept cookies on the command line, expose them in output, automatically send requests, or alter the real `.env` during implementation. The next live diagnostic requires the user to copy a current cookie privately from their working browser, then run one redacted feed check. Existing bot processes must restart to load it.
-
-**Why:** the cookie is wired correctly but static and old; a normal browser now demonstrably receives the feed. A renewed-session experiment is more informative than assuming payment is necessary or building an unverified browser collector. Browser tooling stopped before session export, so a manual handoff is necessary for this step. A fresh cookie may or may not restore standalone Node access and is not promised as an unattended solution. Safe instructions and browser evidence are in the investigation and `reports/session_recovery_2026-10-31/`.
-
-**Verification:** syntax/compile checks and all 187 tests pass (132 Python, 23 collection, 24 feed/vendor, eight session-update). A serialization regression caught an existing provenance contract: retain posted `marketScopeSource= nba_league_7_feed` and add `marketScopeEvidenceSource` for the resolution method, with full duration evidence. All 14 checked state/history/configuration files are unchanged, including the real `.env`; no Discord messages were sent. Normal Chrome received the board, but restored Node access remains unverified until the manual session-refresh test. Final evidence: `reports/session_recovery_2026-10-31/verification.json`.
-
-### D21 — Retain the direct feed after a successful private session refresh
-
-**Evidence:** a user-supplied current Cookie header was validated and applied locally using the update helper, with a private ignored backup and all non-cookie settings preserved. One fresh Node request returned 1,011 projections. A bounded saved-response shadow cycle then recorded all 1,011, analyzed one, reported zero errors, and sent no Discord messages. The candidate's linked Full scope was recognized; insufficient current-season/current-team/context coverage and prior-season backfill kept it unselected. Among 14 monitored pre-existing files, only the intended `.env` changed; history and SQLite hashes remain unchanged.
-
-**Decision:** keep the direct data path and existing readiness gates. A paid substitute is not required for this demonstrated local session. Do not infer permanent access, an exact cookie-expiration cause, complete provider coverage without totals, or cloud reliability from one success. Measure session lifetime during ordinary bounded shadow operation. No extra real requests, provider purchases, or live posting were needed for the integration check. Safe evidence: `reports/session_recovery_2026-10-31/recovery_result.json`.
 
 ## Market coverage and reporting — October 31, 2026
 

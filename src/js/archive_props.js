@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const { spawn } = require('child_process');
 const path = require('path');
 
@@ -11,7 +11,7 @@ function runArchive() {
     let output = '';
     let errors = '';
 
-    const py = spawn(PYTHON_BIN, [path.join(PYTHON_DIR, 'archive_props.py')], { cwd: BASE_DIR });
+    const py = spawn(PYTHON_BIN, [path.join(PYTHON_DIR, 'archive_props.py'), ...process.argv.slice(2)], { cwd: BASE_DIR });
 
     py.stdout.on('data', (data) => {
       output += data.toString();
@@ -48,7 +48,7 @@ async function main() {
   }
 
   console.log(
-    `[archive] Archived posted=${result.archivedPosted} graded=${result.archivedGraded} retainedPosted=${result.retainedPosted} retainedGraded=${result.retainedGraded}`,
+    `[archive] ${result.dryRun ? 'Dry run, nothing written: ' : ''}Archived posted=${result.archivedPosted} graded=${result.archivedGraded} retainedPosted=${result.retainedPosted} retainedGraded=${result.retainedGraded}`,
   );
 }
 

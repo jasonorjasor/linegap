@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');

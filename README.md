@@ -6,6 +6,22 @@ Discord bot for tracking PrizePicks NBA props, scoring both sides with Python an
 
 **Market coverage and scan explanations:** Node and Python now share a versioned stat registry. `Blocked Shots` resolves to `Blocks` throughout analysis, context, and grading. Scans report nonstandard offers, unsupported stats, data quality, quote expiry before/after analysis, and delivery outcomes separately. See [market names and scan reporting](docs/MARKET_REPORTING.md) for examples and counter definitions.
 
+## The /prop command
+
+`/prop player:LeBron James stat:Points line:25.5` shows how often a player has gone over or under a line: last 5, last 10, season, home and away, with a chart of recent games. Names and stats fill in as you type. It uses NBA.com stats only, so it works without any betting site.
+
+1. Put `DISCORD_TOKEN` and `CHANNEL_ID` in `.env`.
+2. `npm run bot:register` adds the command to the server that holds that channel. Run it once.
+3. `npm run bot` starts the bot. Prop collection and alerts are separate and stay off.
+
+No Discord? The same report works from a terminal:
+
+```bash
+npm run prop -- --player "LeBron James" --stat Points --line 25.5 --chart report.png
+```
+
+It reports past games and makes no prediction.
+
 ## What the project does
 
 - Collects PrizePicks NBA board snapshots and records decisions for all returned candidates, including passes, errors, and deferred analyses.
@@ -27,6 +43,7 @@ Discord bot for tracking PrizePicks NBA props, scoring both sides with Python an
   - `nba_api`
   - `pandas` 2.0+ (mixed-format game-date parsing)
   - `numpy`
+  - `matplotlib` (the /prop chart)
   - `tzdata` (timezone data, particularly on Windows)
 
 ## Setup
@@ -35,7 +52,7 @@ Install dependencies:
 
 ```bash
 npm install
-pip install nba_api "pandas>=2.0" numpy tzdata
+pip install -r requirements.txt
 ```
 
 Create a local `.env` from `.env.example`.
@@ -47,11 +64,15 @@ Required for explicit live Discord delivery:
 - `DISCORD_TOKEN`
 - `CHANNEL_ID`
 
-The initial October 31, 2026 direct-feed diagnostic returned HTTP 403 with a DataDome access challenge and no board data. A later private session refresh restored the tested local feed path, as described below. The October 25 NBA player-log/team-context checks succeeded. A cooldown controls request frequency; it does not solve an access challenge. `PRIZEPICKS_DEVICE_ID` and `PRIZEPICKS_COOKIE` remain supported; browser cookies should not be shared in chat.
+### Where the lines come from
 
-Use `npm run feed:check` to make one feed-only request without Discord login or NBA analytics. It reports access challenges separately from rate limits and does not print challenge URLs or credentials. See [feed-access investigation](docs/FEED_ACCESS_INVESTIGATION.md) for evidence, alternative-provider coverage/pricing, and the optional vendor diagnostic.
+The bot sends one plain request for the PrizePicks board and stops if it is refused, which is common. Treat automatic live lines as unavailable until a documented source is added. Collection, scoring and grading all run from a saved board file:
 
-A subsequent normal Chrome navigation returned 908 projections, including 187 standard lines. After a user-supplied cookie refresh, the standalone Node client successfully retrieved 1,011 projections. A bounded shadow cycle analyzed one candidate with no analytics errors or Discord delivery; current-season data-quality gates correctly prevented its selection. This restores the tested local feed path, while long-term session lifetime and cloud access remain unverified. The collector now resolves full-game duration from the related `duration` resource as well as an explicit attribute; missing, partial, conflicting, or ambiguous evidence remains unsupported. See [session recovery](docs/FEED_ACCESS_INVESTIGATION.md#session-recovery-follow-up) for private cookie refresh and one-shot testing.
+```bash
+node src/js/index.js --shadow --once --feed board.json
+```
+
+`npm run feed:check` makes one request and reports what came back.
 
 ## Project layout
 
@@ -67,6 +88,8 @@ Source code now lives under `src/js/` and `src/py/`, while generated state and r
   - SQL and current-season collection guides
 - `tests/`
   - offline Python and Node regression tests
+- `docs/dev/`
+  - development log: design decisions and the repair plan
 
 - `data/active/`
   - live JSON and JSONL state that the bot reads and writes during normal operation
@@ -94,13 +117,10 @@ Main active files:
 ### Main workflow
 
 - `npm run feed:check`
-  - Checks the direct PrizePicks feed once; no Discord login, NBA calls, or posted/graded/seen-state writes. It may create a missing local device-ID cache. A nonzero exit means access or response validation failed.
+  - Checks the direct PrizePicks feed once; no Discord login, NBA calls, or posted/graded/seen-state writes. A nonzero exit means access or response validation failed.
 
 - `npm run feed:check:odds`
   - Optional The Odds API evaluation using `THE_ODDS_API_KEY` from `.env`. Checks one future NBA game and three PrizePicks markets, at most two HTTP calls and up to three odds credits under the documented billing model. It does not switch the bot's feed or post alerts. Without a key, it sends no requests.
-
-- `npm run session:update`
-  - Prompts for a current Cookie request-header value using hidden input, validates it, backs up `.env` under ignored `data/active/session_backups/`, and atomically updates only the cookie setting. Sends no requests. Never pass a cookie as a command argument or paste it into chat; restart the bot after a successful refresh.
 
 - `npm start`
   - Begins shadow collection by default (`BOT_MODE=shadow`).
@@ -130,7 +150,8 @@ Main active files:
 
 - `npm run archive`
   - Moves older settled records out of active JSONL files into `archive/`.
-  - The entrypoint/recovery repair remains pending in [repair-plan stage 4](FIX_PLAN.md); resolve it before archiving real history.
+  - Stop the bot first. `npm run archive -- --dry-run` shows what would move without writing.
+  - Archives are written before active files change, so an interrupted run loses nothing and can be repeated.
 
 ### Projection analysis
 
@@ -334,11 +355,6 @@ SQL refresh is manual: rerun `npm run analytics:sql` after grading or collecting
 - `ARCHIVE_ROOT`
   - Default: `archive`
 
-### Misc
-
-- `BALLDONTLIE_KEY`
-  - Present in `.env.example`, but not currently used by the main bot flow.
-
 ## Important files
 
 - `data/active/postedProps.jsonl`
@@ -349,10 +365,6 @@ SQL refresh is manual: rerun `npm run analytics:sql` after grading or collecting
   - Tracks props already seen by the bot.
 - `data/active/lastRecapPosted.json`
   - Stores the last recap payload sent to Discord.
-- `data/active/prizepicksDeviceId.json`
-  - Local PrizePicks device ID cache used for fetch stability.
-- `reports/gradingSummary.json`
-  - Latest grading summary used by the recap script.
 - `data/active/teamContextCache.json`
   - Cached pace/opponent/rest context.
 - `data/active/playTypeCache.json`
@@ -395,6 +407,6 @@ Fantasy Score and Fantasy Points use `PTS + 1.2*REB + 1.5*AST + 3*STL + 3*BLK - 
 
 Older saved fantasy records omitted turnovers and have not been rewritten. Existing team caches without version 2 are excluded from fantasy opponent-allowance adjustments until `npm run context:refresh` rebuilds them; other context inputs remain available. Review historical fantasy results before using them for calibration.
 
-`npm run test:scoring` runs the fantasy scoring regression tests and is included in `npm test`. See [FIX_PLAN.md](FIX_PLAN.md) for the staged repair plan.
+`npm run test:scoring` runs the fantasy scoring regression tests and is included in `npm test`. Design notes are in [docs/dev](docs/dev/).
 
 
