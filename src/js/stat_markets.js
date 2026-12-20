@@ -22,5 +22,5 @@ for (const [canonical, market] of Object.entries(registry.markets)) {
   }
 }
 function canonicalStatType(value) { return names.get(normalize(value)) || null; }
-module.exports = { canonicalStatType, STAT_MARKET_VERSION: registry.version,
+module.exports = { canonicalStatType, MARKET_NAMES: Object.keys(registry.markets), STAT_MARKET_VERSION: registry.version,
   STAT_MARKET_HASH: crypto.createHash('sha256').update(bytes).digest('hex') };

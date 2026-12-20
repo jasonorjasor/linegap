@@ -1,0 +1,5 @@
+nba_api==1.11.4
+pandas==2.3.3
+numpy==2.3.4
+matplotlib==3.10.7
+tzdata==2025.2

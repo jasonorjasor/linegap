@@ -3,7 +3,6 @@ const { Client, Events, GatewayIntentBits, EmbedBuilder } = require('discord.js'
 const fetch = require('node-fetch');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { POLICY, POLICY_HASH, digest, timestamp, seasonForTime, contextIsStale, collectFeed, researchStore, marketScopeDetails, formatPollSummary } = require('./collection');
 const { canonicalStatType, STAT_MARKET_VERSION, STAT_MARKET_HASH } = require('./stat_markets');
@@ -33,42 +32,13 @@ const ACTIVE_DATA_DIR = path.join(DATA_DIR, 'active');
 const SEEN_FILE = path.join(ACTIVE_DATA_DIR, 'seenProps.json');
 const POSTED_ALERTS_FILE = path.join(ACTIVE_DATA_DIR, 'postedProps.jsonl');
 let TEAM_CONTEXT_CACHE_FILE = path.resolve(process.env.CONTEXT_CACHE_FILE || path.join(ACTIVE_DATA_DIR, 'teamContextCache.json'));
-const PRIZEPICKS_DEVICE_ID_FILE = path.join(ACTIVE_DATA_DIR, 'prizepicksDeviceId.json');
-let prizePicksDeviceId = process.env.PRIZEPICKS_DEVICE_ID || null;
-const PRIZEPICKS_COOKIE = process.env.PRIZEPICKS_COOKIE || '';
-const PRIZEPICKS_HEADERS_BASE = {
-  Accept: 'application/json, text/plain, */*',
-  'Accept-Language': 'en-US,en;q=0.9',
-  'Cache-Control': 'no-cache',
-  Pragma: 'no-cache',
-  Origin: 'https://app.prizepicks.com',
-  Referer: 'https://app.prizepicks.com/',
-  'X-Requested-With': 'XMLHttpRequest',
-  'Sec-Fetch-Site': 'same-site',
-  'Sec-Fetch-Mode': 'cors',
-  'Sec-Fetch-Dest': 'empty',
-  'Sec-CH-UA': '"Chromium";v="122", "Not(A:Brand";v="24", "Google Chrome";v="122"',
-  'Sec-CH-UA-Mobile': '?0',
-  'Sec-CH-UA-Platform': '"Windows"',
-};
+// The bot says what it is. It sends no browser identity, cookie or device ID.
+const PRIZEPICKS_HEADERS = { Accept: 'application/json', 'User-Agent': 'pp-bot/1.0' };
 const PRIZEPICKS_BACKOFF_MS = parsePositiveInteger(process.env.PRIZEPICKS_BACKOFF_MS, 300000);
-const prizePicksClient = createPrizePicksClient({ fetch, headers: buildPrizePicksHeaders, backoffMs: PRIZEPICKS_BACKOFF_MS });
+const prizePicksClient = createPrizePicksClient({ fetch, headers: () => PRIZEPICKS_HEADERS, backoffMs: PRIZEPICKS_BACKOFF_MS });
 
 let client = null;
 let collectionOptions = null;
-
-function buildPrizePicksHeaders() {
-  prizePicksDeviceId = prizePicksDeviceId || loadPrizePicksDeviceId();
-  // Retain the original first request signature; do not rotate identities after a denial.
-  const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36';
-  const cookieHeader = PRIZEPICKS_COOKIE ? { Cookie: PRIZEPICKS_COOKIE } : {};
-  return {
-    ...PRIZEPICKS_HEADERS_BASE,
-    'User-Agent': ua,
-    ...cookieHeader,
-    'X-Device-ID': prizePicksDeviceId,
-  };
-}
 
 let seenProps = loadJsonObject(SEEN_FILE, 'seen props');
 const statCache = {};
@@ -90,29 +60,6 @@ function parsePositiveNumber(value, fallback) {
   }
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function loadPrizePicksDeviceId() {
-  try {
-    if (fs.existsSync(PRIZEPICKS_DEVICE_ID_FILE)) {
-      const raw = fs.readFileSync(PRIZEPICKS_DEVICE_ID_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.deviceId === 'string' && parsed.deviceId.trim()) {
-        return parsed.deviceId.trim();
-      }
-    }
-  } catch (error) {
-    // Ignore and regenerate below.
-  }
-
-  const deviceId = crypto.randomUUID();
-  try {
-    ensureParentDir(PRIZEPICKS_DEVICE_ID_FILE);
-    fs.writeFileSync(PRIZEPICKS_DEVICE_ID_FILE, JSON.stringify({ deviceId }), 'utf8');
-  } catch (error) {
-    // Ignore persistence errors; still return the generated id.
-  }
-  return deviceId;
 }
 
 function parseBoolean(value, fallback) {
