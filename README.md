@@ -6,6 +6,24 @@ Discord bot for tracking PrizePicks NBA props, scoring both sides with Python an
 
 **Market coverage and scan explanations:** Node and Python now share a versioned stat registry. `Blocked Shots` resolves to `Blocks` throughout analysis, context, and grading. Scans report nonstandard offers, unsupported stats, data quality, quote expiry before/after analysis, and delivery outcomes separately. See [market names and scan reporting](docs/MARKET_REPORTING.md) for examples and counter definitions.
 
+## Daily picks
+
+Every 30 minutes on game days the bot gets that day's lines from [PropLine](https://prop-line.com) with your own key, one request each time. Shortly before each game it locks the picks that meet these rules:
+
+1. Two or more sportsbooks set their own line away from PrizePicks. Take the books' side.
+2. One prop per player: the one with the biggest gap.
+3. The books' prices at the PrizePicks line give that side at least 52%.
+4. No more than 5 a day, earliest games first.
+
+The rules come from saved lines and results from Dec 1 to Dec 18, 2026. There, picks that met them went 55-35 (61%), with 21-16 on nights not used to choose them. That is a small sample, so the picks are labeled experimental. Every pick is graded against NBA box scores, and so is every other line gap, so the rule's record is public either way.
+
+```bash
+npm run picks:preview   # One request: what the rules pick from the current lines
+npm run picks:record    # The record so far
+```
+
+Posting is off until `POST_PICKS=true`. [docs/HOSTING.md](docs/HOSTING.md) explains running it all the time for free.
+
 ## The /prop command
 
 `/prop player:LeBron James stat:Points line:25.5` shows how often a player has gone over or under a line: last 5, last 10, season, home and away, with a chart of recent games. Names and stats fill in as you type. It uses NBA.com stats only, so it works without any betting site.
