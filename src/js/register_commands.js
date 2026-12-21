@@ -2,9 +2,10 @@
 // Other commands already on the server are left alone.
 require('dotenv').config({ quiet: true });
 const { REST, Routes } = require('discord.js');
-const { definition } = require('./prop_command');
+const { definition: prop } = require('./prop_command');
+const { definition: results } = require('./results_command');
 
-async function register({ rest, channelId, definitions = [definition] }) {
+async function register({ rest, channelId, definitions = [prop, results] }) {
   const application = await rest.get(Routes.currentApplication());
   const channel = await rest.get(Routes.channel(channelId));
   if (!channel.guild_id) throw new Error('CHANNEL_ID must be a channel in a server');

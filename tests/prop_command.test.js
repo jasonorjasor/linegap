@@ -112,7 +112,7 @@ test('typed text cannot become a program option, and temporary charts are remove
 test('registration adds to the channel\'s server without replacing other commands', async () => {
   const posts = [];
   const rest = { get: async route => (route.startsWith('/channels/') ? { guild_id: 'server' } : { id: 'app' }), post: async (route, { body }) => posts.push([route, body.name]) };
-  assert.deepEqual(await register({ rest, channelId: '9' }), ['/prop']);
-  assert.deepEqual(posts, [['/applications/app/guilds/server/commands', 'prop']]);
+  assert.deepEqual(await register({ rest, channelId: '9' }), ['/prop', '/results']);
+  assert.deepEqual(posts, [['/applications/app/guilds/server/commands', 'prop'], ['/applications/app/guilds/server/commands', 'results']]);
   await assert.rejects(register({ rest: { ...rest, get: async () => ({ id: 'dm' }) }, channelId: '9' }), /channel in a server/);
 });
