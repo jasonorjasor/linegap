@@ -1,10 +1,12 @@
 // Every 30 minutes on game days: get the lines, lock picks for games about to start, post them if allowed, and grade finished ones.
+// About 10 minutes before each tip time, one more pull saves the closing look for the games already locked. That pull never locks.
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { EmbedBuilder } = require('discord.js');
-const { fetchLines, readLines } = require('./propline');
+const { MARKET_OF, fetchInjuries, fetchLineups, fetchLines, lookAt, readGame, readLines } = require('./propline');
 const { RULES, gameDay, lockGames, tally } = require('./picks');
+const { describe } = require('./pick_details');
 
 const BASE_DIR = path.resolve(__dirname, '..', '..');
 const DATA_DIR = path.resolve(BASE_DIR, process.env.DATA_DIR || 'data/active', 'picks');
@@ -14,11 +16,16 @@ const LAST_HOUR = 20; // The last games start around 7:30 p.m.
 const PULL_MINUTES = [5, 35]; // Away from the top of the hour, when servers are busiest
 const MIN_LEFT = Number.parseInt(process.env.PROPLINE_MIN_LEFT, 10) || 300; // The props board keeps going down to 250
 const GRADE_TIMEOUT_MS = 180000;
+const CLOSE_BEFORE_MINUTES = 10; // The closing look
+const CLOSE_AFTER_LOCK_MINUTES = 5; // A closing look right after the lock would show nothing
+const DETAILS_VERSION = 1; // Which set of details a record carries
 
 const files = {
   picks: path.join(DATA_DIR, 'picks.jsonl'),
   grades: path.join(DATA_DIR, 'grades.jsonl'),
+  closes: path.join(DATA_DIR, 'closes.jsonl'),
   state: path.join(DATA_DIR, 'state.json'),
+  context: path.join(DATA_DIR, 'context'),
 };
 
 function readJsonl(file) {
@@ -60,22 +67,52 @@ function shouldPull(state, now) {
   return { pull: true };
 }
 
-function runGrader(picks, { python = process.env.PYTHON_BIN || 'python' } = {}) {
+function runPython(script, input, { python = process.env.PYTHON_BIN || 'python', pick = result => result } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(python, [path.join(BASE_DIR, 'src', 'py', 'grade_picks.py')], { cwd: path.join(BASE_DIR, 'src', 'py'), env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    const child = spawn(python, [path.join(BASE_DIR, 'src', 'py', script)], { cwd: path.join(BASE_DIR, 'src', 'py'), env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
     let output = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error('Grading timed out')); }, GRADE_TIMEOUT_MS);
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`${script} timed out`)); }, GRADE_TIMEOUT_MS);
     child.stdout.on('data', data => { output += data; });
     child.on('error', error => { clearTimeout(timer); reject(error); });
     child.on('close', () => {
       clearTimeout(timer);
       try {
         const result = JSON.parse(output);
-        if (result.success) resolve(result.grades); else reject(new Error(result.error));
-      } catch { reject(new Error('Grading failed with no result')); }
+        if (result.success) resolve(pick(result)); else reject(new Error(result.error));
+      } catch { reject(new Error(`${script} failed with no result`)); }
     });
-    child.stdin.end(JSON.stringify(picks));
+    child.stdin.end(JSON.stringify(input));
   });
+}
+
+const runGrader = picks => runPython('grade_picks.py', picks, { pick: result => result.grades });
+const runContext = day => runPython('pick_context.py', { day }, { pick: result => result.context });
+
+const round = (value, places = 4) => (Number.isFinite(value) ? Math.round(value * 10 ** places) / 10 ** places : null);
+const sideOf = (side, chance) => (chance === null ? null : side === 'More' ? chance : 1 - chance);
+
+/** The closing look for one record: where PrizePicks and the books stood just before tip, and whether the books moved toward our side. */
+function closeOf(record, look, time) {
+  if (!look) return { id: record.id, closedAt: new Date(time).toISOString(), missing: true };
+  const sideChance = sideOf(record.side, look.atPickLine.chance);
+  const toward = record.side === 'More' ? 1 : -1;
+  return {
+    id: record.id, closedAt: new Date(time).toISOString(), minutesToTip: look.minutesToTip,
+    prizepicksLine: look.prizepicksLine, prizepicksMoved: look.prizepicksLine !== record.line,
+    booksLine: look.booksLine, mainBooks: look.mainBooks,
+    sideChance: round(sideChance), priceBooks: look.atPickLine.priceBooks,
+    sideChanceAtNewLine: look.atCurrentLine ? round(sideOf(record.side, look.atCurrentLine.chance)) : null,
+    clv: {
+      chance: sideChance === null || record.sideChance === null ? null : round(sideChance - record.sideChance),
+      line: look.booksLine === null || record.booksLine === null ? null : round((look.booksLine - record.booksLine) * toward, 2),
+    },
+  };
+}
+
+/** When the next closing pull is due, or null. */
+function nextClose(state, time) {
+  const due = Object.values(state.pending || {}).map(p => Date.parse(p.closeAt)).filter(at => Number.isFinite(at) && at > time);
+  return due.length ? Math.min(...due) : null;
 }
 
 const percent = value => `${Math.round(value * 100)}%`;
@@ -91,38 +128,128 @@ function buildPicksEmbed(picks, record) {
     .setFooter({ text: `Record so far: ${record.win}-${record.loss}. Experimental, not betting advice.` });
 }
 
-function createPicksService({ key = process.env.PROPLINE_API_KEY, post = null, log = console.log, now = () => Date.now(), fetchLinesImpl = fetchLines, grade = runGrader } = {}) {
+function createPicksService({
+  key = process.env.PROPLINE_API_KEY, post = null, log = console.log, now = () => Date.now(),
+  fetchLinesImpl = fetchLines, fetchLineupsImpl = fetchLineups, fetchInjuriesImpl = fetchInjuries,
+  grade = runGrader, context = runContext,
+} = {}) {
   let busy = false;
+  const contexts = new Map();
 
-  async function pull(time, state) {
+  async function contextFor(day) {
+    if (contexts.has(day)) return contexts.get(day);
+    const file = path.join(files.context, `${day}.json`);
+    try { contexts.set(day, JSON.parse(fs.readFileSync(file, 'utf8'))); return contexts.get(day); } catch { /* Not saved yet */ }
+    try {
+      const found = await context(day);
+      fs.mkdirSync(files.context, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(found));
+      contexts.set(day, found);
+      return found;
+    } catch (error) {
+      log(`[picks] NBA.com facts for ${day} failed; the picks are saved without minutes and back-to-backs: ${error.message}`);
+      return null;
+    }
+  }
+
+  /** One extra request, only while enough are left for the props board. Returns null when skipped or failed. */
+  async function extra(name, fetchImpl, state, time) {
+    if (state.remaining !== null && state.remaining !== undefined && state.remaining <= MIN_LEFT) return null;
+    try {
+      const { data, remaining } = await fetchImpl({ key });
+      if (remaining !== null) Object.assign(state, { remaining, remainingDay: utcDay(time) });
+      return data;
+    } catch (error) {
+      log(`[picks] ${name} failed; the picks are saved without it: ${error.message}`);
+      return null;
+    }
+  }
+
+  /** Saves the closing look for locked games that start soon. */
+  function close(events, time, state, saved) {
+    const pending = state.pending || {};
+    const closed = new Set(readJsonl(files.closes).map(c => c.id));
+    const closes = [];
+    for (const [eventId, { tip, closeAt }] of Object.entries(pending)) {
+      if (Date.parse(tip) <= time) { delete pending[eventId]; continue; } // Missed: no closing look for this game
+      if (time < Date.parse(closeAt) - CLOSE_AFTER_LOCK_MINUTES * 60000) continue;
+      for (const record of saved.filter(r => r.eventId === eventId && !closed.has(r.id))) closes.push(closeOf(record, lookAt(events, record, time), time));
+      delete pending[eventId];
+    }
+    appendJsonl(files.closes, closes);
+    state.pending = pending;
+    return closes.length;
+  }
+
+  /** Extra numbers to keep on the books' alternate ladders, so the closing look can price the pick's own line. */
+  function closingNumbers(state, saved) {
+    const numbers = new Map();
+    for (const record of saved.filter(r => state.pending?.[r.eventId])) {
+      const id = `nba:${record.playerId}|${MARKET_OF[record.stat]}`;
+      if (!numbers.has(id)) numbers.set(id, new Set());
+      numbers.get(id).add(record.line);
+    }
+    return numbers;
+  }
+
+  async function pull(time, state, { regular = true } = {}) {
     const decision = shouldPull(state, time);
     if (!decision.pull) return { skipped: decision.why };
+    const saved = readJsonl(files.picks);
     let lines;
     try {
-      lines = await fetchLinesImpl({ key });
+      lines = await fetchLinesImpl({ key, alsoAt: closingNumbers(state, saved) });
     } catch (error) {
       if (error.status === 429) Object.assign(state, { remaining: 0, remainingDay: utcDay(time) });
       log(`[picks] Lines failed: ${error.message}`);
       return { error: error.message };
     }
     Object.assign(state, { remaining: lines.remaining, remainingDay: utcDay(time), lastPull: new Date(time).toISOString() });
+    const closed = close(lines.events, time, state, saved);
+    if (!regular) {
+      log(`[picks] Closing look saved for ${closed} locked lines. ${lines.remaining ?? '?'} requests left today.`);
+      return { closed };
+    }
     const props = readLines(lines.events, time);
     const today = pacificDay(time);
     // Games, not lines: early in the day a game can be listed before PrizePicks posts its lines.
     const later = lines.events.filter(event => !event.live && Date.parse(event.commence_time) > time);
     if (!later.some(event => pacificDay(Date.parse(event.commence_time)) === today)) state.noGamesLeft = today;
 
-    const saved = readJsonl(files.picks);
     const pickedToday = new Map();
     for (const record of saved) if (record.kind === 'pick') pickedToday.set(record.day, (pickedToday.get(record.day) || 0) + 1);
     const { events, records: found } = lockGames(props, { now: time, locked: new Set(state.lockedEvents || []), pickedToday });
     const known = new Set(saved.map(record => record.id));
     const records = found.filter(record => !known.has(record.id)); // After a crash between saving picks and saving state
+    if (records.length) {
+      // Details are saved beside each record. They are read after the picks are chosen and never change them.
+      const lineups = await extra('Lineups', fetchLineupsImpl, state, time);
+      const injuries = await extra('Injuries', fetchInjuriesImpl, state, time);
+      const byEvent = new Map(lines.events.map(event => [String(event.id), event]));
+      const facts = new Map();
+      for (const day of new Set(records.map(r => r.day))) facts.set(day, await contextFor(day));
+      const count = (eventId, kind) => records.filter(r => r.eventId === eventId && (!kind || r.kind === kind)).length;
+      for (const record of records) {
+        const event = byEvent.get(record.eventId);
+        record.details = describe(record, {
+          event, game: event ? readGame(event) : null, lineups, injuries, context: facts.get(record.day),
+          sameGame: { picks: count(record.eventId, 'pick'), gaps: count(record.eventId) },
+        });
+        record.detailsVersion = DETAILS_VERSION;
+        delete record.extra;
+      }
+      state.pending = state.pending || {};
+      for (const record of records) {
+        const tip = Date.parse(record.tip);
+        const closeAt = Math.max(tip - CLOSE_BEFORE_MINUTES * 60000, time + CLOSE_AFTER_LOCK_MINUTES * 60000);
+        if (closeAt < tip) state.pending[record.eventId] = { tip: record.tip, closeAt: new Date(closeAt).toISOString() };
+      }
+    }
     appendJsonl(files.picks, records);
     // Only the last day of games is kept, so this list stays short.
     state.lockedEvents = [...new Set([...(state.lockedEvents || []), ...events])].slice(-60);
     const picks = records.filter(record => record.kind === 'pick');
-    log(`[picks] ${props.length} lines, ${records.length} gaps locked, ${picks.length} picks. ${lines.remaining ?? '?'} requests left today.`);
+    log(`[picks] ${props.length} lines, ${records.length} gaps locked, ${picks.length} picks${closed ? `, ${closed} closing looks` : ''}. ${state.remaining ?? '?'} requests left today.`);
     if (picks.length && post) {
       const grades = new Map(readJsonl(files.grades).map(g => [g.id, g]));
       try {
@@ -131,7 +258,7 @@ function createPicksService({ key = process.env.PROPLINE_API_KEY, post = null, l
         log(`[picks] Posting failed. The picks are still saved: ${error.message}`);
       }
     }
-    return { props: props.length, locked: records.length, picks };
+    return { props: props.length, locked: records.length, picks, closed };
   }
 
   async function gradeDue(time) {
@@ -149,31 +276,36 @@ function createPicksService({ key = process.env.PROPLINE_API_KEY, post = null, l
     }
   }
 
-  async function tick() {
+  /** A regular pull locks, saves closing looks and grades. A closing pull only saves closing looks. */
+  async function tick({ regular = true } = {}) {
     if (busy) return null;
     busy = true;
     try {
       const time = now();
       const state = readState();
-      const result = await pull(time, state);
+      if (!regular && !Object.keys(state.pending || {}).length) return { skipped: 'no closing look waiting' };
+      const result = await pull(time, state, { regular });
       writeState(state);
-      await gradeDue(time);
+      if (regular) await gradeDue(time);
       return result;
     } finally {
       busy = false;
     }
   }
 
-  /** Runs at :05 and :35 past each hour. */
+  /** Runs at :05 and :35 past each hour, and about 10 minutes before each locked game's tip. */
   function start() {
     const schedule = () => {
-      const time = new Date(now());
+      const time = now();
       const next = new Date(time);
       next.setUTCSeconds(0, 0);
-      const minute = PULL_MINUTES.find(m => m > time.getUTCMinutes());
+      const minute = PULL_MINUTES.find(m => m > next.getUTCMinutes());
       if (minute === undefined) next.setUTCHours(next.getUTCHours() + 1, PULL_MINUTES[0]);
       else next.setUTCMinutes(minute);
-      setTimeout(() => { tick().catch(error => log(`[picks] ${error.message}`)).finally(schedule); }, next - time).unref?.();
+      const closing = nextClose(readState(), time);
+      const regular = closing === null || next.getTime() <= closing;
+      const at = regular ? next.getTime() : closing;
+      setTimeout(() => { tick({ regular }).catch(error => log(`[picks] ${error.message}`)).finally(schedule); }, Math.max(at - time, 1000)).unref?.();
     };
     schedule();
     log(`[picks] Lines every 30 minutes, ${FIRST_HOUR} a.m. to ${LAST_HOUR - 12}:35 p.m. Pacific. Posting is ${post ? 'on' : 'off'}.`);
@@ -182,4 +314,4 @@ function createPicksService({ key = process.env.PROPLINE_API_KEY, post = null, l
   return { tick, start, pull, gradeDue };
 }
 
-module.exports = { DATA_DIR, buildPicksEmbed, createPicksService, files, readJsonl, shouldPull };
+module.exports = { DATA_DIR, buildPicksEmbed, closeOf, createPicksService, files, nextClose, readJsonl, shouldPull };

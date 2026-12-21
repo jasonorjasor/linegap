@@ -3,7 +3,8 @@ require('dotenv').config({ quiet: true });
 const { Client, Events, GatewayIntentBits } = require('discord.js');
 const { getReport, listPlayers } = require('./player_report');
 const { createPropCommand } = require('./prop_command');
-const { buildPicksEmbed, createPicksService } = require('./picks_service');
+const { buildPicksEmbed, createPicksService, files } = require('./picks_service');
+const { createResultsCommand } = require('./results_command');
 
 const PLAYER_REFRESH_MS = 12 * 3600 * 1000;
 let players = [];
@@ -20,7 +21,7 @@ async function refreshPlayers() {
 
 async function main() {
   if (!process.env.DISCORD_TOKEN) throw new Error('DISCORD_TOKEN is missing from .env');
-  const commands = new Map([createPropCommand({ getReport, getPlayers: () => players })].map(command => [command.definition.name, command]));
+  const commands = new Map([createPropCommand({ getReport, getPlayers: () => players }), createResultsCommand({ files })].map(command => [command.definition.name, command]));
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
   client.once(Events.ClientReady, () => {
     console.log(`[bot] Online as ${client.user.tag}. Press Ctrl+C to stop.`);
