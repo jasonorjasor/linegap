@@ -7,7 +7,8 @@ const { spawn } = require('child_process');
 const BASE_DIR = path.resolve(__dirname, '..', '..');
 const SCRIPT = path.join(BASE_DIR, 'src', 'py', 'player_report.py');
 const TIMEOUT_MS = 60000;
-const MAX_RUNNING = 2; // NBA.com is slow and shared, so requests wait in line.
+// NBA.com is slow and shared, so requests wait in line. Small servers set PROP_WORKERS=1 to save memory.
+const MAX_RUNNING = Number.parseInt(process.env.PROP_WORKERS, 10) || 2;
 const MAX_WAITING = 10;
 
 /** An error whose message is safe and useful to show in Discord. */
