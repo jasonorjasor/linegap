@@ -3,6 +3,7 @@ require('dotenv').config({ quiet: true });
 const { Client, Events, GatewayIntentBits } = require('discord.js');
 const { getReport, listPlayers } = require('./player_report');
 const { createPropCommand } = require('./prop_command');
+const { buildPicksEmbed, createPicksService } = require('./picks_service');
 
 const PLAYER_REFRESH_MS = 12 * 3600 * 1000;
 let players = [];
@@ -12,7 +13,8 @@ async function refreshPlayers() {
     players = await listPlayers();
     console.log(`[bot] ${players.length} players ready.`);
   } catch (error) {
-    console.error('[bot] Could not load the player list:', error.message);
+    // On a cloud server this usually means NBA.com is not answering that server. /prop then needs another stats source.
+    console.error('[bot] Could not load the player list from NBA.com:', error.message);
   }
 }
 
@@ -20,7 +22,17 @@ async function main() {
   if (!process.env.DISCORD_TOKEN) throw new Error('DISCORD_TOKEN is missing from .env');
   const commands = new Map([createPropCommand({ getReport, getPlayers: () => players })].map(command => [command.definition.name, command]));
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
-  client.once(Events.ClientReady, () => console.log(`[bot] Online as ${client.user.tag}. Press Ctrl+C to stop.`));
+  client.once(Events.ClientReady, () => {
+    console.log(`[bot] Online as ${client.user.tag}. Press Ctrl+C to stop.`);
+    if (!process.env.PROPLINE_API_KEY) { console.log('[picks] Off: PROPLINE_API_KEY is not set.'); return; }
+    // Posting stays off unless POST_PICKS=true. Picks are still locked and graded, so the record builds either way.
+    const posting = process.env.POST_PICKS === 'true';
+    const post = posting && (async (picks, record) => {
+      const channel = await client.channels.fetch(process.env.PICKS_CHANNEL_ID || process.env.CHANNEL_ID);
+      await channel.send({ embeds: [buildPicksEmbed(picks, record)], allowedMentions: { parse: [] } });
+    });
+    createPicksService({ post }).start();
+  });
   client.on(Events.Error, error => console.error('[bot] Discord error:', error.message));
   client.on(Events.InteractionCreate, async interaction => {
     const command = commands.get(interaction.commandName);
