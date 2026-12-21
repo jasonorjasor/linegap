@@ -8,7 +8,7 @@ Discord bot for tracking PrizePicks NBA props, scoring both sides with Python an
 
 ## Daily picks
 
-Every 30 minutes on game days the bot gets that day's lines from [PropLine](https://prop-line.com) with your own key, one request each time. Shortly before each game it locks the picks that meet these rules:
+Every 30 minutes on game days the bot gets that day's lines from [PropLine](https://prop-line.com) with your own key. Shortly before each game it locks the picks that meet these rules:
 
 1. Two or more sportsbooks set their own line away from PrizePicks. Take the books' side.
 2. One prop per player: the one with the biggest gap.
@@ -17,10 +17,25 @@ Every 30 minutes on game days the bot gets that day's lines from [PropLine](http
 
 The rules come from saved lines and results from Dec 1 to Dec 18, 2026. There, picks that met them went 55-35 (61%), with 21-16 on nights not used to choose them. That is a small sample, so the picks are labeled experimental. Every pick is graded against NBA box scores, and so is every other line gap, so the rule's record is public either way.
 
+### What is saved with each pick
+
+The rules above decide the picks. These details are saved beside every locked line gap, picks and the rest, so later tests can show which ones matter. None of them changes a pick.
+
+- **At the lock:** minutes until tip; whether the team's lineup was confirmed, expected or unknown, and the player's role; the player's injury status and any teammate out or questionable, with season minutes; each book's line and how old its price is; the gap and the books' chance on our side; the point spread, game total and back-to-backs; single stat, combo or small line (0.5 or 1.5); how many picks share the game; and the pick'em apps' and newer books' lines, saved only.
+- **About 10 minutes before tip:** a closing look at PrizePicks' line and the books' line and price, and the closing-line value: whether the books moved toward our side after the pick. That shows whether the rule finds value long before wins and losses can.
+- **After the game:** win, loss, push, or did not play (never a loss); minutes played; whether the player started; and overtime. Totals follow the official box score, overtime included.
+
+Books that copy another book's prices (Unibet, BetParx and BallyBet copy BetRivers; Courtside and DK Predictions copy DraftKings; Bet99 copies Sportzino) are never requested and never counted.
+
+Requests: one odds request every 30 minutes, plus lineups and injuries once per lock time and one closing request per tip time. A replay of Dec 20 (10 games, 7 tip times) used 46. They stop while 300 or fewer are left for the day.
+
 ```bash
 npm run picks:preview   # One request: what the rules pick from the current lines
 npm run picks:record    # The record so far
+npm run picks:results   # The results page: the record split by each saved detail, with break-even for each entry type
 ```
+
+In Discord, `/results` shows the record and attaches the same page. Only the person who asks sees it. Groups with under 100 decided picks are marked as too small to mean anything, and the page never calls the picks profitable until the whole 95% range is above break-even.
 
 Posting is off until `POST_PICKS=true`. [docs/HOSTING.md](docs/HOSTING.md) explains running it all the time for free.
 

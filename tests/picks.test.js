@@ -95,6 +95,9 @@ test('one pull locks, saves and posts picks; a failed post loses nothing; finish
   const service = createPicksService({
     key: 'k', now: () => time, log: line => logs.push(line),
     fetchLinesImpl: async () => ({ events: [event()], remaining: 900 }),
+    fetchLineupsImpl: async () => ({ data: { games: [] }, remaining: 899 }),
+    fetchInjuriesImpl: async () => ({ data: { players: [] }, remaining: 898 }),
+    context: async () => null,
     post: async picks => { posted.push(picks); throw new Error('Discord is down'); },
     grade: async due => due.map(d => ({ id: d.id, result: 'win', actual: 10 })),
   });
