@@ -1,0 +1,35 @@
+// See today's picks or the record from a terminal. Nothing is posted to Discord.
+//   npm run picks:preview   One PropLine request. Shows what the rules would pick from today's lines. Saves nothing.
+//   npm run picks:record    No requests. Shows the saved record.
+require('dotenv').config({ quiet: true });
+const { fetchLines, readLines } = require('./propline');
+const { RULES, findCandidates } = require('./picks');
+const { files, readJsonl } = require('./picks_service');
+
+async function preview() {
+  const { events, remaining } = await fetchLines({ key: process.env.PROPLINE_API_KEY });
+  const props = readLines(events);
+  const gaps = findCandidates(props);
+  const picks = gaps.filter(g => g.pick).sort((a, b) => a.tip.localeCompare(b.tip) || b.sideChance - a.sideChance);
+  console.log(`${events.length} games, ${props.length} PrizePicks lines, ${gaps.length} line gaps (one per player), ${picks.length} meet the rules. ${remaining ?? '?'} requests left today.`);
+  console.log(`Rules ${RULES.version}: ${RULES.minMainBooks}+ books set their own line away from PrizePicks; take their side; books give that side ${RULES.minChance * 100}%+ at the PrizePicks line; ${RULES.maxPerDay} a day at most, earliest games first.\n`);
+  const zone = { timeZone: 'America/Los_Angeles', weekday: 'short', hour: 'numeric', minute: '2-digit' };
+  for (const pick of picks) {
+    console.log(`${new Date(pick.tip).toLocaleString('en-US', zone).padEnd(14)} ${pick.player} ${pick.stat} ${pick.side} ${pick.line} | books' line ${pick.booksLine} (${pick.mainBooks}), ${(pick.sideChance * 100).toFixed(1)}% from ${pick.priceBooks} book${pick.priceBooks === 1 ? '' : 's'}`);
+  }
+}
+
+function record() {
+  const grades = new Map(readJsonl(files.grades).map(g => [g.id, g]));
+  for (const kind of ['pick', 'tracked']) {
+    const count = { win: 0, loss: 0, push: 0, void: 0, open: 0 };
+    for (const r of readJsonl(files.picks).filter(r => r.kind === kind)) count[grades.get(r.id)?.result || 'open'] += 1;
+    const rate = count.win + count.loss ? ` (${((count.win / (count.win + count.loss)) * 100).toFixed(1)}%)` : '';
+    console.log(`${kind === 'pick' ? 'Picks' : 'Other line gaps'}: ${count.win}-${count.loss}${rate}, ${count.push} pushes, ${count.void} did not play, ${count.open} not graded yet`);
+  }
+}
+
+const command = process.argv[2];
+if (command === 'preview') preview().catch(error => { console.error(error.message); process.exitCode = 1; });
+else if (command === 'record') record();
+else { console.error('Use: preview or record'); process.exitCode = 1; }

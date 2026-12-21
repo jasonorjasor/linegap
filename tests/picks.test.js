@@ -1,0 +1,121 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-picks-'));
+const { fetchLines, readLines } = require('../src/js/propline');
+const { RULES, findCandidates, lockGames } = require('../src/js/picks');
+const { createPicksService, files, readJsonl, shouldPull } = require('../src/js/picks_service');
+
+const NOW = Date.parse('2026-12-20T23:00:00Z'); // 3 p.m. Pacific
+const TIP = '2026-12-20T23:30:00Z';
+const side = (name, point, price, extra = {}) => ({ name, point, price, player_id: 'nba:1', description: 'Test Player', ...extra });
+const pair = (point, over, under, extra) => [side('Over', point, over, extra), side('Under', point, under, extra)];
+const book = (key, markets) => ({ key, markets });
+const market = (outcomes, extra = {}) => ({ key: 'player_rebounds', line_type: 'main', outcomes, ...extra });
+
+function event({ id = 'e1', tip = TIP, books } = {}) {
+  return {
+    id, commence_time: tip, away_team: 'Away', home_team: 'Home',
+    bookmakers: books || [
+      book('prizepicks', [market(pair(8.5, -137, -137, { dfs_odds_type: 'standard' })), market(pair(6.5, -137, -137, { dfs_odds_type: 'goblin' }))]),
+      book('draftkings', [market(pair(9.5, -110, -110)), market(pair(8.5, -140, 110), { line_type: 'alternate' })]),
+      book('fanduel', [market(pair(9.5, -115, -105)), market(pair(8.5, -135, 105), { line_type: 'alternate' })]),
+      book('pinnacle', [market(pair(9.5, -400, 150))]), // Takes too big a cut to count as a line
+      book('somebook', [market(pair(12.5, -110, -110))]), // Not one of the books used
+    ],
+  };
+}
+
+test('reads each standard PrizePicks line beside the books\' own line and price', () => {
+  const [prop, ...rest] = readLines([event()], NOW);
+  assert.equal(rest.length, 0, 'goblin lines are left out');
+  assert.equal(prop.line, 8.5);
+  assert.equal(prop.booksLine, 9.5);
+  assert.equal(prop.mainBooks, 2);
+  assert.equal(prop.priceBooks, 2);
+  assert.ok(Math.abs(prop.chance - 0.5457) < 0.001); // Middle of 55.1% and 54.1%
+  assert.equal(prop.stat, 'Rebounds');
+  assert.equal(prop.playerId, '1');
+});
+
+test('games that started, live games and unclear lines are skipped', () => {
+  assert.equal(readLines([event({ tip: '2026-12-20T22:00:00Z' })], NOW).length, 0);
+  assert.equal(readLines([{ ...event(), live: true }], NOW).length, 0);
+  const two = event();
+  two.bookmakers[0].markets.push(market(pair(9.5, -137, -137, { dfs_odds_type: 'standard' })));
+  assert.equal(readLines([two], NOW).length, 0);
+});
+
+test('the rules take the books\' side once per player and need the books\' price to agree', () => {
+  const base = { tip: TIP, eventId: 'e1', player: 'A', stat: 'Points', mainBooks: 3, priceBooks: 2 };
+  const found = findCandidates([
+    { ...base, playerId: '1', line: 20.5, booksLine: 21.5, chance: 0.55 },
+    { ...base, playerId: '1', stat: 'Rebounds', line: 5.5, booksLine: 6.5, chance: 0.6 }, // Bigger gap for the same player
+    { ...base, playerId: '2', line: 10.5, booksLine: 9.5, chance: 0.49 }, // Less, books give Less 51%: not enough
+    { ...base, playerId: '3', line: 10.5, booksLine: 9.5, chance: 0.47 }, // Less at 53%
+    { ...base, playerId: '4', line: 10.5, booksLine: 10.5, chance: 0.7 }, // No gap
+    { ...base, playerId: '5', line: 10.5, booksLine: 12.5, mainBooks: 1, chance: 0.7 }, // One book
+    { ...base, playerId: '6', line: 10.5, booksLine: 12.5, chance: null, priceBooks: 0 }, // Nobody prices the PrizePicks line
+  ]);
+  const by = Object.fromEntries(found.map(f => [f.playerId, f]));
+  assert.deepEqual(Object.keys(by).sort(), ['1', '2', '3', '6']);
+  assert.equal(by[1].stat, 'Rebounds');
+  assert.equal(by[1].pick, true);
+  assert.equal(by[2].pick, false);
+  assert.equal(by[3].side, 'Less');
+  assert.equal(by[3].pick, true);
+  assert.equal(by[6].pick, false);
+});
+
+test('games lock shortly before tip, once, and picks stop at five a day', () => {
+  const props = Array.from({ length: 7 }, (_, i) => ({ tip: TIP, eventId: 'e1', playerId: String(i), player: `P${i}`, stat: 'Points', line: 10.5, booksLine: 11.5, mainBooks: 2, chance: 0.6, priceBooks: 1 }));
+  const later = { ...props[0], playerId: '99', eventId: 'e2', tip: '2026-12-21T02:00:00Z' };
+  const { events, records } = lockGames([...props, later], { now: NOW });
+  assert.deepEqual(events, ['e1']);
+  assert.equal(records.filter(r => r.kind === 'pick').length, RULES.maxPerDay);
+  assert.equal(records.filter(r => r.kind === 'tracked').length, 2);
+  assert.equal(lockGames(props, { now: NOW, locked: new Set(['e1']) }).records.length, 0);
+});
+
+test('requests are spent only in game hours, on game days, and while the props board keeps its share', () => {
+  assert.equal(shouldPull({}, NOW).pull, true);
+  assert.equal(shouldPull({}, Date.parse('2026-12-20T12:00:00Z')).pull, false); // 4 a.m. Pacific
+  assert.equal(shouldPull({ noGamesLeft: '2026-12-20' }, NOW).pull, false);
+  assert.equal(shouldPull({ remaining: 300, remainingDay: '2026-12-20' }, NOW).pull, false);
+  assert.equal(shouldPull({ remaining: 300, remainingDay: '2026-12-19' }, NOW).pull, true); // A new allowance since then
+});
+
+test('one pull locks, saves and posts picks; a failed post loses nothing; finished games are graded', async () => {
+  let time = NOW;
+  const posted = [];
+  const logs = [];
+  const service = createPicksService({
+    key: 'k', now: () => time, log: line => logs.push(line),
+    fetchLinesImpl: async () => ({ events: [event()], remaining: 900 }),
+    post: async picks => { posted.push(picks); throw new Error('Discord is down'); },
+    grade: async due => due.map(d => ({ id: d.id, result: 'win', actual: 10 })),
+  });
+  const first = await service.tick();
+  assert.equal(first.picks.length, 1);
+  assert.equal(posted.length, 1);
+  assert.ok(logs.some(line => line.includes('Posting failed')));
+  assert.equal(readJsonl(files.picks).length, 1);
+  time += 30 * 60000;
+  await service.tick();
+  assert.equal(readJsonl(files.picks).length, 1, 'the same game is not locked twice');
+  time += 4 * 3600000;
+  await service.tick();
+  assert.deepEqual(readJsonl(files.grades).map(g => g.result), ['win']);
+});
+
+test('the key goes only in a header, and PropLine errors say what happened without it', async () => {
+  let asked;
+  const fetchImpl = async (url, options) => { asked = { url, options }; return { ok: false, status: 429, headers: new Map([['x-daily-remaining', '0']]) }; };
+  await assert.rejects(fetchLines({ key: 'secret-key', fetchImpl }), error => error.status === 429 && !error.message.includes('secret'));
+  assert.doesNotMatch(asked.url, /secret/);
+  assert.equal(asked.options.headers['X-API-Key'], 'secret-key');
+  await assert.rejects(fetchLines({ key: '' }), /not set/);
+});
