@@ -3,7 +3,8 @@ require('dotenv').config({ quiet: true });
 const { Client, Events, GatewayIntentBits } = require('discord.js');
 const { getReport, listPlayers } = require('./player_report');
 const { createPropCommand } = require('./prop_command');
-const { buildPicksEmbed, createPicksService, files } = require('./picks_service');
+const { createPosts } = require('./posts');
+const { createPicksService, files } = require('./picks_service');
 const { createResultsCommand } = require('./results_command');
 
 const PLAYER_REFRESH_MS = 12 * 3600 * 1000;
@@ -27,12 +28,8 @@ async function main() {
     console.log(`[bot] Online as ${client.user.tag}. Press Ctrl+C to stop.`);
     if (!process.env.PROPLINE_API_KEY) { console.log('[picks] Off: PROPLINE_API_KEY is not set.'); return; }
     // Posting stays off unless POST_PICKS=true. Picks are still locked and graded, so the record builds either way.
-    const posting = process.env.POST_PICKS === 'true';
-    const post = posting && (async (picks, record) => {
-      const channel = await client.channels.fetch(process.env.PICKS_CHANNEL_ID || process.env.CHANNEL_ID);
-      await channel.send({ embeds: [buildPicksEmbed(picks, record)], allowedMentions: { parse: [] } });
-    });
-    createPicksService({ post }).start();
+    const posts = process.env.POST_PICKS === 'true' ? createPosts(client) : null;
+    createPicksService({ posts }).start();
   });
   client.on(Events.Error, error => console.error('[bot] Discord error:', error.message));
   client.on(Events.InteractionCreate, async interaction => {

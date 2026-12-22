@@ -191,7 +191,7 @@ test('results keep every pick, count did-not-play apart, flag small groups and n
   assert.equal(summary.regraded, 1);
   const old = { ...picks[0], id: 'old', rules: '2026-12-20' };
   const both = summarize({ picks: [old, ...picks], grades: [{ id: 'old', result: 'loss' }, ...grades], closes: [] }).sets;
-  assert.deepEqual(both.map(s => [s.overall.win, s.overall.loss]), [[2, 2], [2, 1], [0, 1], [2, 2]], 'all picks, then each rules version, then all line gaps');
+  assert.deepEqual(both.map(s => [s.overall.win, s.overall.loss]), [[2, 2], [0, 0], [2, 1], [0, 1], [2, 2]], 'best, good, best under each rules version, all line gaps');
   assert.equal(mine.overall.enough, false);
   assert.match(verdict(mine.overall, summary.breakEvens), /too few.*Not shown to be profitable/);
   assert.equal(mine.splits.find(s => s.name === 'Lineup when locked').groups[0].name, 'no details saved');

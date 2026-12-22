@@ -72,6 +72,10 @@ class GradeTests(unittest.TestCase):
         next_day = datetime(2026, 12, 22, 13, tzinfo=UTC)
         self.assertEqual(grade_picks.grade(pick(team="POR"), mine, NOW)["reason"], "did_not_play")
         self.assertIsNone(grade_picks.grade(pick(team="POR"), other, NOW))
+        night = datetime(2026, 12, 21, 5, 5, tzinfo=UTC)  # A finished game settles a no-show the same night
+        final = {"2": ROW | {"TEAM_ABBREVIATION": "POR", "WL": "W"}}
+        self.assertEqual(grade_picks.grade(pick(team="POR"), final, night)["reason"], "did_not_play")
+        self.assertIsNone(grade_picks.grade(pick(team="POR"), {"2": ROW | {"TEAM_ABBREVIATION": "POR", "WL": None}}, night))
         self.assertEqual(grade_picks.grade(pick(team="POR"), other, next_day)["reason"], "game_not_played")
         self.assertIsNone(grade_picks.grade(pick(), {"1": ROW | {"WL": None}}, NOW))
 

@@ -80,7 +80,7 @@ const yesNo = value => (value === true ? 'yes' : value === false ? 'no' : 'unkno
 const split = (name, of, details = true) => ({ name, of, details });
 const SPLITS = [
   split('Tip time (Eastern)', r => bucket(easternHour(r.tip), [19, 21], ['before 7 p.m.', '7 to 8:59 p.m.', '9 p.m. or later']), false),
-  split('Minutes before tip when locked', r => bucket(r.details.timing.minutesToTip, [20, 30], ['under 20', '20 to 29', '30 or more'])),
+  split('Minutes before tip when locked', r => bucket(r.details.timing.minutesToTip, [20, 30, 120, 240, 480], ['under 20', '20 to 29', '30 min to 2 hours', '2 to 4 hours', '4 to 8 hours', '8 hours or more'])),
   split('Lineup when locked', r => r.details.lineup.status),
   split('Listed as a starter when locked', r => r.details.lineup.role || 'not listed'),
   split('Own injury status', r => (r.details.injuries.known ? r.details.injuries.own?.status || 'not listed' : 'unknown')),
@@ -134,10 +134,10 @@ function gather({ picks, grades, closes }) {
 
 function summarize(data) {
   const { rows, regraded } = gather(data);
-  // Every pick first, then each rules version on its own, newest first.
+  // Each tier first, then the best picks under each rules version on its own, newest first.
   const picks = rows.filter(r => r.kind === 'pick');
   const older = [...new Set(picks.map(r => r.rules || FIRST_RULES))].filter(v => v !== RULES.version).sort().reverse();
-  const sets = [['All picks', picks], ...[RULES.version, ...older].map(v => [`Picks, rules ${v}${v === RULES.version ? ' (current)' : ''}`, picks.filter(r => (r.rules || FIRST_RULES) === v)]), ['All line gaps (picks and the rest)', rows]];
+  const sets = [['Best picks', picks], ['Good picks', rows.filter(r => r.kind === 'good')], ...[RULES.version, ...older].map(v => [`Best picks, rules ${v}${v === RULES.version ? ' (current)' : ''}`, picks.filter(r => (r.rules || FIRST_RULES) === v)]), ['All line gaps before tip (best picks and the rest)', rows.filter(r => r.kind !== 'good')]];
   return {
     rules: RULES, regraded, breakEvens: breakEvens(), first: rows[0]?.day || null, last: rows.at(-1)?.day || null,
     sets: sets.map(([name, members]) => ({ name, overall: count(members), closing: closingValue(members), splits: SPLITS.map(s => ({ name: s.name, groups: groupsOf(members, s) })) })),
@@ -158,7 +158,7 @@ function verdict(overall, evens) {
 
 function text(summary) {
   const out = [`Rules ${summary.rules.version}. Experimental, not betting advice.`];
-  for (const set of summary.sets) {
+  for (const set of summary.sets.filter(s => !s.name.includes(', rules '))) { // Those are on the page
     const o = set.overall;
     out.push(`\n${set.name}: ${o.win}-${o.loss}${o.rate === null ? '' : ` (${pct(o.rate)})`}, ${o.push} pushes, ${voidText(o)}, ${o.open} not graded yet.`);
     out.push(`  ${verdict(o, summary.breakEvens)}`);
