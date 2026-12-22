@@ -1,11 +1,11 @@
-// Every 30 minutes on game days: get the lines, lock picks for games about to start, post them if allowed, and grade finished ones.
+// Every 30 minutes on game days: get the lines, lock the best picks for games about to start, look for good picks in the later games,
+// post both if allowed, and grade finished ones. When the day's picks are all graded, one recap is posted.
 // About 10 minutes before each tip time, one more pull saves the closing look for the games already locked. That pull never locks.
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { EmbedBuilder } = require('discord.js');
 const { MARKET_OF, fetchInjuries, fetchLineups, fetchLines, lookAt, readGame, readLines } = require('./propline');
-const { RULES, gameDay, lockGames, tally } = require('./picks');
+const { gameDay, goodPicks, lockGames, tally } = require('./picks');
 const { describe } = require('./pick_details');
 
 const BASE_DIR = path.resolve(__dirname, '..', '..');
@@ -19,6 +19,7 @@ const GRADE_TIMEOUT_MS = 180000;
 const GRADE_VERSION = 2; // Matches VERSION in grade_picks.py
 const CLOSE_BEFORE_MINUTES = 10; // The closing look
 const CLOSE_AFTER_LOCK_MINUTES = 5; // A closing look right after the lock would show nothing
+const RECAP_BY_HOUR = 9; // Pacific, the next morning: the recap goes out then even if a pick is still open
 const DETAILS_VERSION = 1; // Which set of details a record carries
 
 const files = {
@@ -116,21 +117,8 @@ function nextClose(state, time) {
   return due.length ? Math.min(...due) : null;
 }
 
-const percent = value => `${Math.round(value * 100)}%`;
-
-function buildPicksEmbed(picks, record) {
-  const lines = picks.map(pick => `**${pick.player}** ${pick.stat} **${pick.side} ${pick.line}**\n`
-    + `Books' line ${pick.booksLine} (${pick.mainBooks} books). Books give ${pick.side} ${percent(pick.sideChance)} at ${pick.line}.`);
-  const tip = new Date(picks[0].tip).toLocaleTimeString('en-US', { timeZone: ZONE, hour: 'numeric', minute: '2-digit' });
-  return new EmbedBuilder()
-    .setColor(0x338ced)
-    .setTitle(`Experimental picks: ${tip} PT games`)
-    .setDescription(lines.join('\n\n'))
-    .setFooter({ text: `Record so far: ${record.win}-${record.loss}. Experimental, not betting advice.` });
-}
-
 function createPicksService({
-  key = process.env.PROPLINE_API_KEY, post = null, log = console.log, now = () => Date.now(),
+  key = process.env.PROPLINE_API_KEY, posts = null, log = console.log, now = () => Date.now(),
   fetchLinesImpl = fetchLines, fetchLineupsImpl = fetchLineups, fetchInjuriesImpl = fetchInjuries,
   grade = runGrader, context = runContext,
 } = {}) {
@@ -222,44 +210,54 @@ function createPicksService({
     const { events, records: found } = lockGames(props, { now: time, locked: new Set(state.lockedEvents || []), pickedToday });
     const known = new Set(saved.map(record => record.id));
     const records = found.filter(record => !known.has(record.id)); // After a crash between saving picks and saving state
-    if (records.length) {
+    // Good picks: today's games only, never a player already posted today, and never an extra PropLine request.
+    const posted = [...saved, ...records].filter(r => r.kind === 'pick' || r.kind === 'good');
+    const good = goodPicks(props.filter(p => pacificDay(Date.parse(p.tip)) === today), {
+      now: time, taken: new Set(posted.map(r => `${r.day}|${r.playerId}`)),
+      postedToday: posted.filter(r => r.kind === 'good' && pacificDay(Date.parse(r.tip)) === today).length,
+    }).filter(record => !known.has(record.id));
+    if (records.length || good.length) {
       // Details are saved beside each record. They are read after the picks are chosen and never change them.
-      const lineups = await extra('Lineups', fetchLineupsImpl, state, time);
-      const injuries = await extra('Injuries', fetchInjuriesImpl, state, time);
+      const lineups = records.length ? await extra('Lineups', fetchLineupsImpl, state, time) : null;
+      const injuries = records.length ? await extra('Injuries', fetchInjuriesImpl, state, time) : null;
       const byEvent = new Map(lines.events.map(event => [String(event.id), event]));
       const facts = new Map();
-      for (const day of new Set(records.map(r => r.day))) facts.set(day, await contextFor(day));
+      for (const day of new Set([...records, ...good].map(r => r.day))) facts.set(day, await contextFor(day));
       const count = (eventId, kind) => records.filter(r => r.eventId === eventId && (!kind || r.kind === kind)).length;
-      for (const record of records) {
+      for (const record of [...records, ...good]) {
         const event = byEvent.get(record.eventId);
         record.details = describe(record, {
           event, game: event ? readGame(event) : null, lineups, injuries, context: facts.get(record.day),
-          sameGame: { picks: count(record.eventId, 'pick'), gaps: count(record.eventId) },
+          sameGame: record.kind === 'good' ? null : { picks: count(record.eventId, 'pick'), gaps: count(record.eventId) },
         });
         record.detailsVersion = DETAILS_VERSION;
         delete record.extra;
       }
       state.pending = state.pending || {};
-      for (const record of records) {
+      for (const record of [...records, ...good]) {
         const tip = Date.parse(record.tip);
         const closeAt = Math.max(tip - CLOSE_BEFORE_MINUTES * 60000, time + CLOSE_AFTER_LOCK_MINUTES * 60000);
         if (closeAt < tip) state.pending[record.eventId] = { tip: record.tip, closeAt: new Date(closeAt).toISOString() };
       }
     }
-    appendJsonl(files.picks, records);
+    appendJsonl(files.picks, [...records, ...good]);
     // Only the last day of games is kept, so this list stays short.
     state.lockedEvents = [...new Set([...(state.lockedEvents || []), ...events])].slice(-60);
     const picks = records.filter(record => record.kind === 'pick');
-    log(`[picks] ${props.length} lines, ${records.length} gaps locked, ${picks.length} picks${closed ? `, ${closed} closing looks` : ''}. ${state.remaining ?? '?'} requests left today.`);
-    if (picks.length && post) {
+    log(`[picks] ${props.length} lines, ${records.length} gaps locked, ${picks.length} best picks, ${good.length} good picks${closed ? `, ${closed} closing looks` : ''}. ${state.remaining ?? '?'} requests left today.`);
+    if (posts && (picks.length || good.length)) {
       const grades = new Map(readJsonl(files.grades).map(g => [g.id, g]));
-      try {
-        await post(picks, tally(saved.filter(r => r.kind === 'pick'), grades));
-      } catch (error) {
-        log(`[picks] Posting failed. The picks are still saved: ${error.message}`);
+      const early = new Map(saved.filter(r => r.kind === 'good' && pacificDay(Date.parse(r.tip)) === today).map(r => [r.playerId, r]));
+      for (const [tier, kind, chosen] of [['best', 'pick', picks], ['good', 'good', good]]) {
+        if (!chosen.length) continue;
+        try {
+          await posts.picks(tier, chosen, tally(saved.filter(r => r.kind === kind), grades), early);
+        } catch (error) {
+          log(`[picks] Posting failed. The ${tier} picks are still saved: ${error.message}`);
+        }
       }
     }
-    return { props: props.length, locked: records.length, picks, closed };
+    return { props: props.length, locked: records.length, picks, good, closed };
   }
 
   async function gradeDue(time) {
@@ -279,6 +277,38 @@ function createPicksService({
     }
   }
 
+  /**
+   * One recap per game day, once no more picks can come and every pick is graded, or by 9 a.m. the next morning with the rest marked open.
+   * A failed post is tried again at the next run.
+   */
+  async function recapDue(time, state) {
+    if (!posts) return null;
+    const mine = readJsonl(files.picks).filter(r => r.kind === 'pick' || r.kind === 'good');
+    const grades = new Map(readJsonl(files.grades).map(g => [g.id, g]));
+    const today = pacificDay(time);
+    const recent = pacificDay(time - 36 * 3600000); // Never recap old days after an outage
+    const days = [...new Set(mine.map(r => pacificDay(Date.parse(r.tip))))].filter(d => d >= recent && d <= today && d > (state.lastRecap || '')).sort();
+    for (const day of days) {
+      const rows = mine.filter(r => pacificDay(Date.parse(r.tip)) === day);
+      const over = day < today || state.noGamesLeft === day;
+      const late = day < today && hourIn(time, ZONE) >= RECAP_BY_HOUR;
+      if (!over || !(late || rows.every(r => grades.has(r.id)))) continue;
+      const tiers = [['Best picks', 'pick'], ['Good picks', 'good']].map(([name, kind]) => {
+        const chosen = rows.filter(r => r.kind === kind);
+        return { name, rows: chosen.map(pick => ({ pick, grade: grades.get(pick.id) || null })), day: tally(chosen, grades), all: tally(mine.filter(r => r.kind === kind), grades) };
+      });
+      try {
+        await posts.recap(day, tiers);
+        state.lastRecap = day;
+        log(`[picks] Recap posted for ${day}.`);
+      } catch (error) {
+        log(`[picks] Recap failed, will try again: ${error.message}`);
+        return null;
+      }
+    }
+    return state.lastRecap || null;
+  }
+
   /** A regular pull locks, saves closing looks and grades. A closing pull only saves closing looks. */
   async function tick({ regular = true } = {}) {
     if (busy) return null;
@@ -289,7 +319,11 @@ function createPicksService({
       if (!regular && !Object.keys(state.pending || {}).length) return { skipped: 'no closing look waiting' };
       const result = await pull(time, state, { regular });
       writeState(state);
-      if (regular) await gradeDue(time);
+      if (regular) {
+        await gradeDue(time);
+        await recapDue(time, state);
+        writeState(state);
+      }
       return result;
     } finally {
       busy = false;
@@ -311,10 +345,10 @@ function createPicksService({
       setTimeout(() => { tick({ regular }).catch(error => log(`[picks] ${error.message}`)).finally(schedule); }, Math.max(at - time, 1000)).unref?.();
     };
     schedule();
-    log(`[picks] Lines every 30 minutes, ${FIRST_HOUR} a.m. to ${LAST_HOUR - 12}:35 p.m. Pacific. Posting is ${post ? 'on' : 'off'}.`);
+    log(`[picks] Lines every 30 minutes, ${FIRST_HOUR} a.m. to ${LAST_HOUR - 12}:35 p.m. Pacific. Posting is ${posts ? 'on' : 'off'}.`);
   }
 
-  return { tick, start, pull, gradeDue };
+  return { tick, start, pull, gradeDue, recapDue };
 }
 
-module.exports = { DATA_DIR, buildPicksEmbed, closeOf, createPicksService, files, nextClose, readJsonl, shouldPull };
+module.exports = { DATA_DIR, closeOf, createPicksService, files, nextClose, readJsonl, shouldPull };

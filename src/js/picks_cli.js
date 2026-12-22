@@ -23,11 +23,11 @@ async function preview() {
 
 function record() {
   const grades = new Map(readJsonl(files.grades).map(g => [g.id, g]));
-  for (const kind of ['pick', 'tracked']) {
+  for (const [kind, name] of [['pick', 'Best picks'], ['good', 'Good picks'], ['tracked', 'Other line gaps']]) {
     const count = { win: 0, loss: 0, push: 0, void: 0, open: 0 };
     for (const r of readJsonl(files.picks).filter(r => r.kind === kind)) count[grades.get(r.id)?.result || 'open'] += 1;
     const rate = count.win + count.loss ? ` (${((count.win / (count.win + count.loss)) * 100).toFixed(1)}%)` : '';
-    console.log(`${kind === 'pick' ? 'Picks' : 'Other line gaps'}: ${count.win}-${count.loss}${rate}, ${count.push} pushes, ${count.void} void, ${count.open} not graded yet`);
+    console.log(`${name}: ${count.win}-${count.loss}${rate}, ${count.push} pushes, ${count.void} void, ${count.open} not graded yet`);
   }
 }
 
