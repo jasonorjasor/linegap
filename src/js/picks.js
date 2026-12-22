@@ -57,7 +57,7 @@ function lockGames(props, { now = Date.now(), locked = new Set(), pickedToday = 
   return { events, records };
 }
 
-/** Wins and losses, counting only finished picks. Pushes and players who did not play are shown apart. */
+/** Wins and losses, counting only finished picks. Pushes and voids are shown apart. */
 function tally(records, grades) {
   const result = { win: 0, loss: 0, push: 0, void: 0 };
   for (const record of records) {

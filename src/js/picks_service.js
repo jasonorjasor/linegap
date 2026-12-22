@@ -16,6 +16,7 @@ const LAST_HOUR = 20; // The last games start around 7:30 p.m.
 const PULL_MINUTES = [5, 35]; // Away from the top of the hour, when servers are busiest
 const MIN_LEFT = Number.parseInt(process.env.PROPLINE_MIN_LEFT, 10) || 300; // The props board keeps going down to 250
 const GRADE_TIMEOUT_MS = 180000;
+const GRADE_VERSION = 2; // Matches VERSION in grade_picks.py
 const CLOSE_BEFORE_MINUTES = 10; // The closing look
 const CLOSE_AFTER_LOCK_MINUTES = 5; // A closing look right after the lock would show nothing
 const DETAILS_VERSION = 1; // Which set of details a record carries
@@ -262,11 +263,13 @@ function createPicksService({
   }
 
   async function gradeDue(time) {
-    const graded = new Set(readJsonl(files.grades).map(g => g.id));
-    const due = readJsonl(files.picks).filter(r => !graded.has(r.id) && time - Date.parse(r.tip) >= 4 * 3600000);
+    const newest = new Map(readJsonl(files.grades).map(g => [g.id, g]));
+    // Losing More picks graded before the early-exit rule get one more look. The old grade line stays in the file.
+    const recheck = r => r.side === 'More' && newest.get(r.id).result === 'loss' && (newest.get(r.id).version || 1) < GRADE_VERSION;
+    const due = readJsonl(files.picks).filter(r => (!newest.has(r.id) || recheck(r)) && time - Date.parse(r.tip) >= 4 * 3600000);
     if (!due.length) return [];
     try {
-      const grades = await grade(due.map(({ id, day, playerId, stat, line, side, tip }) => ({ id, day, playerId, stat, line, side, tip })));
+      const grades = await grade(due.map(({ id, day, playerId, stat, line, side, tip, details }) => ({ id, day, playerId, stat, line, side, tip, team: details?.game?.team || null })));
       appendJsonl(files.grades, grades);
       if (grades.length) log(`[picks] Graded ${grades.length}.`);
       return grades;
