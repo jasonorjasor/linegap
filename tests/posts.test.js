@@ -88,11 +88,12 @@ test('posts read clearly, and each goes to its own channel when that channel exi
   assert.match(recap.description, /void, left in the first half/);
 
   const text = name => ({ name, isTextBased: () => true, isThread: () => false });
-  const channels = new Map([['1', text('best-picks')], ['2', text('general')]]);
+  const channels = new Map([['1', text('best-picks')], ['2', text('general')], ['3', text('prizepick-good-picks')]]);
   const main = { ...text('main'), guild: { channels: { fetch: async () => channels } } };
   const client = { channels: { fetch: async id => (id === 'main' ? main : text(`id ${id}`)) } };
   const env = { CHANNEL_ID: 'main' };
   assert.equal((await channelFor(client, 'best', env)).name, 'best-picks');
-  assert.equal((await channelFor(client, 'good', env)).name, 'main');
+  assert.equal((await channelFor(client, 'good', env)).name, 'prizepick-good-picks');
+  assert.equal((await channelFor(client, 'recap', env)).name, 'main');
   assert.equal((await channelFor(client, 'recap', { ...env, RECAP_CHANNEL_ID: '9' })).name, 'id 9');
 });
