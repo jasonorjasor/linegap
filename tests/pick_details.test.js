@@ -8,6 +8,7 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-details-'));
 const { compactEvent, fetchLines, listItems, readGame, readLines } = require('../src/js/propline');
 const { describe, statKind } = require('../src/js/pick_details');
 const { closeOf, createPicksService, files, nextClose, readJsonl } = require('../src/js/picks_service');
+const { RULES } = require('../src/js/picks');
 const { breakEven, summarize, text, verdict } = require('../src/js/picks_results');
 
 const NOW = Date.parse('2026-12-20T23:00:00Z'); // 3 p.m. Pacific
@@ -179,7 +180,7 @@ test('the extra requests stop while the props board needs what is left', async (
 });
 
 test('results keep every pick, count did-not-play apart, flag small groups and never claim a profit early', () => {
-  const picks = Array.from({ length: 6 }, (_, i) => ({ id: String(i), kind: 'pick', day: '2026-12-21', tip: TIP, side: 'More', line: 10.5, booksLine: 11.5, mainBooks: 3, sideChance: 0.56 }));
+  const picks = Array.from({ length: 6 }, (_, i) => ({ id: String(i), kind: 'pick', rules: RULES.version, day: '2026-12-21', tip: TIP, side: 'More', line: 10.5, booksLine: 11.5, mainBooks: 3, sideChance: 0.56 }));
   const grades = [
     { id: '0', result: 'win' }, { id: '1', result: 'loss' }, { id: '2', result: 'void', reason: 'left_first_half' }, { id: '3', result: 'push' },
     { id: '4', result: 'loss' }, { id: '4', result: 'win' }, // Regraded: the newest line counts and the regrade is shown
@@ -188,6 +189,9 @@ test('results keep every pick, count did-not-play apart, flag small groups and n
   const [mine] = summary.sets;
   assert.deepEqual([mine.overall.win, mine.overall.loss, mine.overall.void, mine.overall.push, mine.overall.open], [2, 1, 1, 1, 1]);
   assert.equal(summary.regraded, 1);
+  const old = { ...picks[0], id: 'old', rules: '2026-12-20' };
+  const both = summarize({ picks: [old, ...picks], grades: [{ id: 'old', result: 'loss' }, ...grades], closes: [] }).sets;
+  assert.deepEqual(both.map(s => [s.overall.win, s.overall.loss]), [[2, 1], [0, 1], [2, 2]], 'rules versions are never mixed');
   assert.equal(mine.overall.enough, false);
   assert.match(verdict(mine.overall, summary.breakEvens), /too few.*Not shown to be profitable/);
   assert.equal(mine.splits.find(s => s.name === 'Lineup when locked').groups[0].name, 'no details saved');
