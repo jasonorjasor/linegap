@@ -1,10 +1,11 @@
 // The pick rules. They were fixed on December 20, 2026 from the props board's saved results. Change them only with a new start date,
 // so the record before and after a change is never mixed.
+// 2026-12-20: first version, 5 picks a day. 2026-12-22: 7 picks a day, nothing else changed.
 const RULES = Object.freeze({
-  version: '2026-12-20',
+  version: '2026-12-22',
   minMainBooks: 2, // At least two books set their own main line
   minChance: 0.52, // Books' fair chance of the chosen side at the PrizePicks line
-  maxPerDay: 5,
+  maxPerDay: 7,
   lockMinutes: 40, // Picks are final at the last pull before tip. Pulls are 30 minutes apart.
 });
 

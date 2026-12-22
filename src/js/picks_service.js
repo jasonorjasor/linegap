@@ -126,7 +126,7 @@ function buildPicksEmbed(picks, record) {
     .setColor(0x338ced)
     .setTitle(`Experimental picks: ${tip} PT games`)
     .setDescription(lines.join('\n\n'))
-    .setFooter({ text: `Record so far: ${record.win}-${record.loss}. Experimental, not betting advice.` });
+    .setFooter({ text: `Record since ${RULES.version}: ${record.win}-${record.loss}. Experimental, not betting advice.` });
 }
 
 function createPicksService({
@@ -254,7 +254,7 @@ function createPicksService({
     if (picks.length && post) {
       const grades = new Map(readJsonl(files.grades).map(g => [g.id, g]));
       try {
-        await post(picks, tally(saved.filter(r => r.kind === 'pick'), grades));
+        await post(picks, tally(saved.filter(r => r.kind === 'pick' && r.rules === RULES.version), grades));
       } catch (error) {
         log(`[picks] Posting failed. The picks are still saved: ${error.message}`);
       }
