@@ -12,6 +12,8 @@ const CHANNELS = {
 const VOID_WHY = { did_not_play: 'did not play', left_first_half: 'left in the first half', game_not_played: 'game not played' };
 const MARKS = { win: '✅', loss: '❌', push: '➖', void: '⚪', open: '⏳' };
 
+const PER_POST = 10; // Discord limits a post's length, so a long list is split
+
 const percent = value => `${Math.round(value * 100)}%`;
 const wins = record => `${record.win}-${record.loss}`;
 
@@ -73,7 +75,9 @@ async function channelFor(client, kind, env = process.env) {
 function createPosts(client, env = process.env) {
   const send = async (kind, embed) => (await channelFor(client, kind, env)).send({ embeds: [embed], allowedMentions: { parse: [] } });
   return {
-    picks: (tier, picks, record, early) => send(tier, buildPicksEmbed(tier, picks, record, early)),
+    picks: async (tier, picks, record, early) => {
+      for (let i = 0; i < picks.length; i += PER_POST) await send(tier, buildPicksEmbed(tier, picks.slice(i, i + PER_POST), record, early));
+    },
     recap: (day, tiers) => send('recap', buildRecapEmbed(day, tiers)),
   };
 }
