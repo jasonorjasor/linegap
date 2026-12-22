@@ -181,7 +181,7 @@ test('the extra requests stop while the props board needs what is left', async (
 test('results keep every pick, count did-not-play apart, flag small groups and never claim a profit early', () => {
   const picks = Array.from({ length: 6 }, (_, i) => ({ id: String(i), kind: 'pick', day: '2026-12-21', tip: TIP, side: 'More', line: 10.5, booksLine: 11.5, mainBooks: 3, sideChance: 0.56 }));
   const grades = [
-    { id: '0', result: 'win' }, { id: '1', result: 'loss' }, { id: '2', result: 'void' }, { id: '3', result: 'push' },
+    { id: '0', result: 'win' }, { id: '1', result: 'loss' }, { id: '2', result: 'void', reason: 'left_first_half' }, { id: '3', result: 'push' },
     { id: '4', result: 'loss' }, { id: '4', result: 'win' }, // Regraded: the newest line counts and the regrade is shown
   ];
   const summary = summarize({ picks, grades, closes: [{ id: '0', clv: { chance: 0.02, line: 0.5 } }] });
@@ -192,6 +192,7 @@ test('results keep every pick, count did-not-play apart, flag small groups and n
   assert.match(verdict(mine.overall, summary.breakEvens), /too few.*Not shown to be profitable/);
   assert.equal(mine.splits.find(s => s.name === 'Lineup when locked').groups[0].name, 'no details saved');
   assert.match(text(summary), /regraded/);
+  assert.match(text(summary), /1 void \(1 left in the first half\)/);
   assert.equal(Math.round(breakEven('flex', 6) * 1000) / 10, 54.2);
   const many = { decided: 400, win: 220, loss: 180, enough: true, range: [0.5, 0.6] };
   assert.match(verdict(many, summary.breakEvens), /still includes break-even/);

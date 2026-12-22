@@ -46,11 +46,24 @@ function range(wins, decided) {
   return [centre - half, centre + half];
 }
 
+const VOID_REASONS = { did_not_play: 'did not play', left_first_half: 'left in the first half', game_not_played: 'game not played' };
+/** "2 void (1 did not play, 1 left in the first half)" */
+function voidText(c) {
+  const why = Object.entries(c.voids).map(([reason, n]) => `${n} ${VOID_REASONS[reason]}`).join(', ');
+  return `${c.void} void${why ? ` (${why})` : ''}`;
+}
+
 function count(rows) {
   const c = { win: 0, loss: 0, push: 0, void: 0, open: 0 };
-  for (const row of rows) c[row.grade?.result || 'open'] += 1;
+  const voids = {};
+  for (const row of rows) {
+    c[row.grade?.result || 'open'] += 1;
+    if (row.grade?.result !== 'void') continue;
+    const reason = VOID_REASONS[row.grade.reason] ? row.grade.reason : 'did_not_play'; // Grades from before reasons were saved
+    voids[reason] = (voids[reason] || 0) + 1;
+  }
   const decided = c.win + c.loss;
-  return { ...c, decided, rate: decided ? c.win / decided : null, range: range(c.win, decided), enough: decided >= ENOUGH };
+  return { ...c, voids, decided, rate: decided ? c.win / decided : null, range: range(c.win, decided), enough: decided >= ENOUGH };
 }
 
 const bucket = (value, edges, labels) => {
@@ -109,11 +122,11 @@ function closingValue(rows) {
   return { looks: moves.length, mean, error: sd / Math.sqrt(moves.length), toward: moves.filter(m => m > 0.005).length, away: moves.filter(m => m < -0.005).length };
 }
 
-/** Joins picks, grades and closing looks. The newest grade counts; older grade lines stay in the file and are counted as regrades. */
+/** Joins picks, grades and closing looks. The newest grade counts; older grade lines stay in the file, and a changed result is counted as a regrade. */
 function gather({ picks, grades, closes }) {
   const graded = new Map();
   const regraded = new Set();
-  for (const g of grades) { if (graded.has(g.id)) regraded.add(g.id); graded.set(g.id, g); }
+  for (const g of grades) { if (graded.has(g.id) && graded.get(g.id).result !== g.result) regraded.add(g.id); graded.set(g.id, g); }
   const closed = new Map(closes.map(c => [c.id, c]));
   return { rows: picks.map(p => ({ ...p, grade: graded.get(p.id) || null, close: closed.get(p.id) || null })), regraded: regraded.size };
 }
@@ -143,7 +156,7 @@ function text(summary) {
   const out = [`Rules ${summary.rules.version}. Experimental, not betting advice.`];
   for (const set of summary.sets) {
     const o = set.overall;
-    out.push(`\n${set.name}: ${o.win}-${o.loss}${o.rate === null ? '' : ` (${pct(o.rate)})`}, ${o.push} pushes, ${o.void} did not play, ${o.open} not graded yet.`);
+    out.push(`\n${set.name}: ${o.win}-${o.loss}${o.rate === null ? '' : ` (${pct(o.rate)})`}, ${o.push} pushes, ${voidText(o)}, ${o.open} not graded yet.`);
     out.push(`  ${verdict(o, summary.breakEvens)}`);
     const c = set.closing;
     out.push(c.looks ? `  Closing look: the books' chance on our side moved ${c.mean >= 0 ? '+' : ''}${(c.mean * 100).toFixed(2)} points on average (give or take ${(c.error * 200).toFixed(2)}), toward us ${c.toward} times, away ${c.away}, from ${c.looks} looks.` : '  Closing look: none saved yet.');
@@ -157,13 +170,14 @@ const escape = value => String(value).replace(/[&<>"]/g, c => ({ '&': '&amp;', '
 
 function html(summary) {
   const row = g => `<tr${g.enough ? '' : ' class="few"'}><td>${escape(g.name)}</td><td>${g.decided}</td><td>${g.win}-${g.loss}</td><td>${pct(g.rate)}</td><td>${rangeText(g.range)}</td><td>${g.push}</td><td>${g.void}</td><td>${g.open}</td><td>${g.decided ? (g.enough ? '' : 'Too few to mean anything') : 'None decided yet'}</td></tr>`;
-  const head = '<tr><th>Group</th><th>Decided</th><th>W-L</th><th>Win rate</th><th>95% range</th><th>Pushes</th><th title="Did not play">DNP</th><th title="Not graded yet">Open</th><th></th></tr>';
+  const head = '<tr><th>Group</th><th>Decided</th><th>W-L</th><th>Win rate</th><th>95% range</th><th>Pushes</th><th title="Did not play, left in the first half, or game not played">Void</th><th title="Not graded yet">Open</th><th></th></tr>';
   const sets = summary.sets.map(set => {
     const c = set.closing;
     return `<section><h2>${escape(set.name)}</h2>
 <p class="big">${set.overall.win}-${set.overall.loss} <span>${pct(set.overall.rate)}</span></p>
 <p>${escape(verdict(set.overall, summary.breakEvens))}</p>
 <p>${c.looks ? `Closing look: the books' chance on our side moved ${c.mean >= 0 ? '+' : ''}${(c.mean * 100).toFixed(2)} points on average (give or take ${(c.error * 200).toFixed(2)}), toward us ${c.toward} times and away ${c.away}, from ${c.looks} looks. A steady move toward our side would be an early sign the rule finds real value, well before wins and losses can show it.` : 'No closing looks saved yet.'}</p>
+<p>${escape(voidText(set.overall))}.</p>
 <table>${head}${row({ name: 'All', ...set.overall })}</table>
 ${set.splits.map(s => `<h3>${escape(s.name)}</h3><table>${head}${s.groups.map(row).join('')}</table>`).join('\n')}
 </section>`;
@@ -178,7 +192,7 @@ tr.few td{color:#6e7781} .note{color:#57606a} .big{font-size:28px;font-weight:60
 @media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3} th,.note,.big span{color:#9198a1} tr.few td{color:#7d8590} td,th{border-color:#30363d} h2{border-color:#30363d}}
 </style></head><body>
 <h1>PP BOT pick record</h1>
-<p class="note">Rules version ${escape(summary.rules.version)}.${summary.first ? ` Games from ${escape(summary.first)}${summary.last !== summary.first ? ` to ${escape(summary.last)}` : ''}.` : ''} Experimental, not betting advice. Pushes and players who did not play (DNP) are shown apart and never count as losses. Open means not graded yet. Groups under ${ENOUGH} decided picks are greyed out: they are too small to mean anything.</p>
+<p class="note">Rules version ${escape(summary.rules.version)}.${summary.first ? ` Games from ${escape(summary.first)}${summary.last !== summary.first ? ` to ${escape(summary.last)}` : ''}.` : ''} Experimental, not betting advice. Pushes and voids are shown apart and never count as losses. A pick is void when the player did not play, when the game was not played, or when a losing More pick's player left in the first half and did not return. The last one is our reading of PrizePicks' reboot rule from the box score; PrizePicks makes its own call. Open means not graded yet. Groups under ${ENOUGH} decided picks are greyed out: they are too small to mean anything.</p>
 <h3>Break-even win rate per pick</h3>
 <table><tr><th>Entry</th><th>Break-even</th></tr>${summary.breakEvens.map(b => `<tr><td>${escape(b.entry)}</td><td>${pct(b.rate)}</td></tr>`).join('')}</table>
 <p class="note">From ${escape(PAYOUTS.source)}. Assumes picks win or lose independently; PrizePicks pays less on some lineups, such as several players from the same game.${summary.regraded ? ` ${summary.regraded} picks were regraded; every grade line is kept.` : ''}</p>

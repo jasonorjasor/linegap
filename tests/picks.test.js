@@ -114,6 +114,21 @@ test('one pull locks, saves and posts picks; a failed post loses nothing; finish
   assert.deepEqual(readJsonl(files.grades).map(g => g.result), ['win']);
 });
 
+test('a losing More graded before the early-exit rule is checked once more, and the old grade line stays', async () => {
+  const [record] = readJsonl(files.picks);
+  const more = { ...record, side: 'More' };
+  fs.writeFileSync(files.picks, `${JSON.stringify(more)}\n`);
+  fs.writeFileSync(files.grades, `${JSON.stringify({ id: more.id, result: 'loss' })}\n`);
+  const asked = [];
+  const service = createPicksService({ key: 'k', log: () => {}, grade: async due => { asked.push(...due); return due.map(d => ({ id: d.id, result: 'void', reason: 'left_first_half', version: 2 })); } });
+  const later = Date.parse(more.tip) + 5 * 3600000;
+  await service.gradeDue(later);
+  await service.gradeDue(later);
+  assert.equal(asked.length, 1);
+  assert.ok('team' in asked[0]);
+  assert.deepEqual(readJsonl(files.grades).map(g => g.result), ['loss', 'void']);
+});
+
 test('the key goes only in a header, and PropLine errors say what happened without it', async () => {
   let asked;
   const fetchImpl = async (url, options) => { asked = { url, options }; return { ok: false, status: 429, headers: new Map([['x-daily-remaining', '0']]) }; };
