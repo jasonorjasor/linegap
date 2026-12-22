@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { RULES } = require('./picks');
 
+const FIRST_RULES = '2026-12-20';
 const ENOUGH = 100; // Below this many decided picks a group's rate says almost nothing
 // PrizePicks' standard payouts, from its help center (Payouts page, last updated December 10, 2026; checked December 21, 2026).
 // PrizePicks says payouts can be lower for some lineups, such as several players from the same game, so these are the best case.
@@ -133,7 +134,10 @@ function gather({ picks, grades, closes }) {
 
 function summarize(data) {
   const { rows, regraded } = gather(data);
-  const sets = [['Picks', rows.filter(r => r.kind === 'pick')], ['All line gaps (picks and the rest)', rows]];
+  // Each rules version keeps its own record, newest first.
+  const picks = rows.filter(r => r.kind === 'pick');
+  const older = [...new Set(picks.map(r => r.rules || FIRST_RULES))].filter(v => v !== RULES.version).sort().reverse();
+  const sets = [...[RULES.version, ...older].map(v => [`Picks, rules ${v}${v === RULES.version ? ' (current)' : ''}`, picks.filter(r => (r.rules || FIRST_RULES) === v)]), ['All line gaps (picks and the rest)', rows]];
   return {
     rules: RULES, regraded, breakEvens: breakEvens(), first: rows[0]?.day || null, last: rows.at(-1)?.day || null,
     sets: sets.map(([name, members]) => ({ name, overall: count(members), closing: closingValue(members), splits: SPLITS.map(s => ({ name: s.name, groups: groupsOf(members, s) })) })),
@@ -192,7 +196,7 @@ tr.few td{color:#6e7781} .note{color:#57606a} .big{font-size:28px;font-weight:60
 @media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3} th,.note,.big span{color:#9198a1} tr.few td{color:#7d8590} td,th{border-color:#30363d} h2{border-color:#30363d}}
 </style></head><body>
 <h1>PP BOT pick record</h1>
-<p class="note">Rules version ${escape(summary.rules.version)}.${summary.first ? ` Games from ${escape(summary.first)}${summary.last !== summary.first ? ` to ${escape(summary.last)}` : ''}.` : ''} Experimental, not betting advice. Pushes and voids are shown apart and never count as losses. A pick is void when the player did not play, when the game was not played, or when a losing More pick's player left in the first half and did not return. The last one is our reading of PrizePicks' reboot rule from the box score; PrizePicks makes its own call. Open means not graded yet. Groups under ${ENOUGH} decided picks are greyed out: they are too small to mean anything.</p>
+<p class="note">Current rules version ${escape(summary.rules.version)}, at most ${summary.rules.maxPerDay} picks a day.${summary.first ? ` Games from ${escape(summary.first)}${summary.last !== summary.first ? ` to ${escape(summary.last)}` : ''}.` : ''} Experimental, not betting advice. Pushes and voids are shown apart and never count as losses. A pick is void when the player did not play, when the game was not played, or when a losing More pick's player left in the first half and did not return. The last one is our reading of PrizePicks' reboot rule from the box score; PrizePicks makes its own call. Open means not graded yet. Groups under ${ENOUGH} decided picks are greyed out: they are too small to mean anything.</p>
 <h3>Break-even win rate per pick</h3>
 <table><tr><th>Entry</th><th>Break-even</th></tr>${summary.breakEvens.map(b => `<tr><td>${escape(b.entry)}</td><td>${pct(b.rate)}</td></tr>`).join('')}</table>
 <p class="note">From ${escape(PAYOUTS.source)}. Assumes picks win or lose independently; PrizePicks pays less on some lineups, such as several players from the same game.${summary.regraded ? ` ${summary.regraded} picks were regraded; every grade line is kept.` : ''}</p>
