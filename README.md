@@ -23,16 +23,20 @@ A real nightly recap, from the bot's first day:
 > ❌ **Jordan Poole** Pts+Rebs Less 15.5 (20)<br>
 > ✅ **Tre Jones** Points More 11.5 (12)
 
-`/prop` shows how a player has done against any line, with a chart:
+`/prop` shows how a player has done against any line:
 
 ![Chart of a player's last 10 games against a line](docs/images/prop-chart.png)
+
+It also covers the next opponent: what that defense allows in that stat, overall and to the player's position, how it handles the player's main play types, and where the player shoots from:
+
+![Shot chart with the share, accuracy and opponent rank for each zone](docs/images/shot-chart.png)
 
 | In Discord | What it does |
 |---|---|
 | **Good picks** | Posted through the day, as soon as a line qualifies |
 | **Best picks** | Checked again right before tip, at most 7 a day |
 | **Nightly recap** | Every pick's result and the running record |
-| `/prop` | A player's last 5, last 10, season, home and away results against a line |
+| `/prop` | A player's results against a line, plus the next opponent's defense, play types and a shot chart |
 | `/results` | The full record, split by 20+ details such as gap size, injuries and time before tip |
 
 ## How it works
@@ -59,7 +63,7 @@ flowchart TD
 - **Careful with a shared API allowance.** A typical game day takes about 45 of 1,000 requests. It pulls only in game hours, stops early on days with no games left, and leaves a reserve for other tools.
 - **Safe to interrupt.** Picks are saved before they are posted, and grades are only ever added, never overwritten. A crash, restart or failed post does not lose a pick.
 - **Grading that handles the odd cases.** Players who never play, leave in the first half, or have a game postponed are voids, not losses. Unfinished games and missing data wait for the next run.
-- **248 automated tests** across Node and Python, run offline on every push.
+- **258 automated tests** across Node and Python, run offline on every push.
 
 ## What the data says so far
 
@@ -107,6 +111,7 @@ npm test
 | `src/js/picks_results.js` | The record, confidence ranges and break-even math |
 | `src/py/grade_picks.py` | Grades picks from NBA.com box scores |
 | `src/py/player_report.py` | The numbers and chart behind `/prop` |
+| `src/py/matchup.py` | Opponent defense, play types and shot charts |
 | `tests/` | Node and Python tests |
 
 **More to read:** [what is saved with each pick](docs/PICKS.md) · [hosting](docs/HOSTING.md) · [the original scoring model, its reports and SQL analytics](docs/RESEARCH.md)

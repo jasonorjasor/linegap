@@ -55,6 +55,37 @@ function buildPropEmbed(report) {
     .setTimestamp(new Date(report.fetchedAt));
 }
 
+const ordinal = n => `${n}${n % 100 >= 10 && n % 100 <= 20 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th')}`;
+
+/** Count from the nearer end: 4th fewest, or 3rd most. */
+function place([, rank, teams]) {
+  const low = rank <= (teams + 1) / 2;
+  const number = low ? rank : teams + 1 - rank;
+  return `${number === 1 ? '' : `${ordinal(number)} `}${low ? 'fewest' : 'most'}`;
+}
+
+/** The next opponent, or null when there is nothing to show. */
+function buildMatchupEmbed(report, hasShots) {
+  const { game, defense, position, plays = [] } = report.matchup || {};
+  if (!hasShots && !defense) return null;
+  const embed = new EmbedBuilder().setColor(0x338ced).setFooter({ text: 'This season\'s games. Context, not a prediction. Source: NBA.com' });
+  if (game) embed.setTitle(`Next: ${game.home ? 'vs' : '@'} ${game.opponent}`).setDescription(`<t:${Math.floor(Date.parse(game.start) / 1000)}:f>`);
+  else embed.setTitle('Shot chart');
+  if (defense) {
+    const lines = [`**${defense[0].toFixed(1)}** a game to all players, ${place(defense)}`];
+    if (position) lines.push(`**${position.allows[0].toFixed(1)}** per 36 minutes to ${position.label}, ${place(position.allows)}`);
+    embed.addFields({ name: `${report.stat} ${game.opponent} allows`, value: lines.join('\n') });
+  }
+  if (plays.length) {
+    embed.addFields({ name: 'Main play types', value: plays.map(play => {
+      const against = play.allows ? ` ${game.opponent} allows ${play.allows[0].toFixed(2)}, ${place(play.allows)}.` : '';
+      return `**${play.label}** (${Math.round(play.share * 100)}% of plays): ${play.points.toFixed(2)} points each.${against}`;
+    }).join('\n') });
+  }
+  if (hasShots) embed.setImage('attachment://shots.png');
+  return embed;
+}
+
 function createPropCommand({ getReport, getPlayers, log = console.error, now = Date.now }) {
   const lastUse = new Map();
   return {
@@ -79,13 +110,15 @@ function createPropCommand({ getReport, getPlayers, log = console.error, now = D
       try {
         const stat = canonicalStatType(interaction.options.getString('stat', true));
         if (!stat || UNAVAILABLE.has(stat)) throw new UserError('That stat is not supported. Pick one from the list.');
-        const { report, chart } = await getReport({
+        const { report, chart, shots } = await getReport({
           player: interaction.options.getString('player', true), stat, line: interaction.options.getNumber('line', true),
         });
         const text = `${report.player.name}'s last ${report.games.length} games against a line of ${report.line}: ${report.games.map(game => game.value).join(', ')} (newest first)`;
+        const files = [new AttachmentBuilder(chart, { name: 'report.png', description: text })];
+        if (shots) files.push(new AttachmentBuilder(shots, { name: 'shots.png', description: `Where ${report.player.name} shoots from this season` }));
         await interaction.editReply({
-          embeds: [buildPropEmbed(report)],
-          files: [new AttachmentBuilder(chart, { name: 'report.png', description: text })],
+          embeds: [buildPropEmbed(report), buildMatchupEmbed(report, Boolean(shots))].filter(Boolean),
+          files,
           allowedMentions: { parse: [] },
         });
       } catch (error) {
@@ -97,4 +130,4 @@ function createPropCommand({ getReport, getPlayers, log = console.error, now = D
   };
 }
 
-module.exports = { STATS, buildPropEmbed, createPropCommand, definition, suggestions };
+module.exports = { STATS, buildMatchupEmbed, buildPropEmbed, createPropCommand, definition, suggestions };

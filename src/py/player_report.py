@@ -15,17 +15,16 @@ import re
 import sys
 import unicodedata
 from datetime import UTC, datetime
-from pathlib import Path
 from statistics import mean, median
 
 import pandas as pd
 
-from prediction_inputs import atomic_json, frame_records
+from prediction_inputs import frame_records
 from prop_utils import compute_game_total, get_game_log
+from report_common import CACHE_DIR, GRID, INK, MUTED, OVER, SURFACE, TIE, UNDER, cached, pyplot
 from season_policy import LEAGUE_ZONE, previous_season, resolve_season
 from stat_markets import canonical_stat_type, get_stat_config
 
-CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "active" / "command_cache"
 PLAYERS_TTL = 24 * 3600
 LOGS_TTL = 30 * 60
 CHART_GAMES = 10
@@ -34,27 +33,9 @@ MAX_LINE = 200
 # The game log has no column for these, so they cannot be answered honestly.
 UNAVAILABLE = {"Blocked Attempts", "Fouls Drawn"}
 
-SURFACE, INK, MUTED, GRID = "#191919", "#efefef", "#9c9c9c", "#474747"
-OVER, UNDER, TIE = "#338ced", "#e76624", "#9c9c9c"
-
 
 class ReportError(ValueError):
     """A problem the person can fix. The message is shown to them."""
-
-
-def cached(name, ttl, fetch, *, cache_dir=CACHE_DIR, now=None):
-    """Reuse a saved response while it is fresh. A damaged cache file is fetched again."""
-    now = now or datetime.now(UTC)
-    path = Path(cache_dir) / f"{name}.json"
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        if 0 <= (now - datetime.fromisoformat(saved["fetchedAt"])).total_seconds() <= ttl:
-            return saved["value"], saved["fetchedAt"]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    value, stamp = fetch(), now.isoformat()
-    atomic_json(path, {"fetchedAt": stamp, "value": value})
-    return value, stamp
 
 
 def fetch_players():
@@ -160,10 +141,7 @@ def build_report(player, stat, line, rows, season, is_current, fetched_at):
 
 def draw_chart(report, path):
     """One bar per recent game, oldest to newest, against the line."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    plt = pyplot()
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
 
@@ -171,7 +149,6 @@ def draw_chart(report, path):
     top = max([g["value"] for g in games] + [line, 1]) * 1.16
     low = min([g["value"] for g in games] + [0])  # Fantasy Score can fall below zero
     bottom = low * 1.16 if low < 0 else 0
-    plt.rcParams["font.family"] = ["Segoe UI", "DejaVu Sans"] if sys.platform == "win32" else ["DejaVu Sans"]
     fig, ax = plt.subplots(figsize=(8, 4), dpi=150, facecolor=SURFACE)
     try:
         ax.set_facecolor(SURFACE)
@@ -203,12 +180,26 @@ def draw_chart(report, path):
         plt.close(fig)
 
 
+def add_matchup(report, path, cache_dir=CACHE_DIR):
+    """The next opponent is extra. A problem with it must never cost the person the main answer."""
+    try:
+        import matchup
+
+        found, shots = matchup.build_matchup(report["player"], report["stat"], cache_dir=cache_dir)
+        if shots:
+            matchup.draw_shots(report["player"], found, shots, path)
+        report["matchup"] = found
+    except Exception as error:
+        print(f"Matchup left out: {error}", file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--player")
     parser.add_argument("--stat")
     parser.add_argument("--line", type=float)
     parser.add_argument("--chart", help="Also save a PNG chart here")
+    parser.add_argument("--shots", help="Also look up the next opponent, and save a shot chart here when the stat involves shooting")
     parser.add_argument("--list-players", action="store_true")
     parser.add_argument("--cache-dir", default=CACHE_DIR)
     args = parser.parse_args()
@@ -224,6 +215,8 @@ def main():
         report = build_report(player, args.stat, args.line, rows, season, is_current, stamp)
         if args.chart:
             draw_chart(report, args.chart)
+        if args.shots:
+            add_matchup(report, args.shots, args.cache_dir)
         print(json.dumps({"success": True, "report": report}, allow_nan=False))
     except ReportError as error:
         print(json.dumps({"success": False, "userError": True, "error": str(error)}))
