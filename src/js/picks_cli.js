@@ -2,11 +2,16 @@
 //   npm run picks:preview   One PropLine request. Shows what the rules would pick from today's lines. Saves nothing.
 //   npm run picks:record    No requests. Shows the saved record.
 //   npm run picks:results   No requests. Writes the results page (record split by each saved detail) beside the saved picks.
+//   npm run picks:sql       No requests. Runs a SQL query on the record: npm run picks:sql -- "SELECT ..."
 require('dotenv').config({ quiet: true });
 const { fetchLines, readLines } = require('./propline');
 const { RULES, findCandidates } = require('./picks');
 const { files, readJsonl } = require('./picks_service');
 const { text, writeResults } = require('./picks_results');
+const { query } = require('./picks_db');
+
+const EXAMPLE = `SELECT kind, by_gap AS gap, SUM(result = 'win') AS wins, SUM(result = 'loss') AS losses
+FROM pick_labels GROUP BY kind, by_gap ORDER BY kind, wins + losses DESC`;
 
 async function preview() {
   const { events, remaining } = await fetchLines({ key: process.env.PROPLINE_API_KEY });
@@ -35,4 +40,7 @@ const command = process.argv[2];
 if (command === 'preview') preview().catch(error => { console.error(error.message); process.exitCode = 1; });
 else if (command === 'record') record();
 else if (command === 'results') { const { summary, file } = writeResults(files); console.log(`${text(summary)}\n\nPage: ${file}`); }
-else { console.error('Use: preview, record or results'); process.exitCode = 1; }
+else if (command === 'sql') {
+  const sql = process.argv.slice(3).join(' ') || EXAMPLE;
+  try { console.log(`${sql}\n`); console.table(query(files, sql)); } catch (error) { console.error(error.message); process.exitCode = 1; }
+} else { console.error('Use: preview, record, results or sql'); process.exitCode = 1; }

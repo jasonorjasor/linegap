@@ -6,7 +6,7 @@
 
 Every 30 minutes on game days, LineGap compares PrizePicks' lines with seven sportsbooks. When the books set a different number and their prices agree, it posts the pick to Discord. After the games it checks each pick against the official box score and posts the results, wins and losses alike.
 
-Built with Node.js, Python, discord.js, pandas and Docker. It runs around the clock on Railway.
+Built with Node.js, Python, SQL (SQLite), discord.js, pandas and Docker. It runs around the clock on Railway.
 
 **[Join the Discord server](https://discord.gg/CUK6bruJMS)** to see the picks and nightly recaps live, or to try `/prop` yourself.
 
@@ -48,7 +48,10 @@ flowchart TD
   B --> D[("Pick log")]
   E["NBA.com box scores"] --> F["Python grader"]
   D --> F
-  F --> G["Nightly recap and /results"]
+  F -->|grades| D
+  D --> H[("SQLite database")]
+  D --> G["Nightly recap"]
+  H --> I["/results"]
 ```
 
 **The rules for a pick:**
@@ -63,7 +66,8 @@ flowchart TD
 - **Careful with a shared API allowance.** A typical game day takes about 45 of 1,000 requests. It pulls only in game hours, stops early on days with no games left, and leaves a reserve for other tools.
 - **Safe to interrupt.** Picks are saved before they are posted, and grades are only ever added, never overwritten. A crash, restart or failed post does not lose a pick.
 - **Grading that handles the odd cases.** Players who never play, leave in the first half, or have a game postponed are voids, not losses. Unfinished games and missing data wait for the next run.
-- **258 automated tests** across Node and Python, run offline on every push.
+- **SQL analytics on top of an append-only log.** The saved files are the permanent record, and a SQLite database is built from them. Views use window functions to find the newest grade and any regrade, and label each pick 21 ways for `/results`. A test proves a damaged database rebuilds itself without losing a pick.
+- **266 automated tests** across Node and Python, run offline on every push.
 
 ## What the data says so far
 
@@ -78,7 +82,7 @@ These samples are small. Break-even is about 54% per pick on PrizePicks' best-pa
 
 ## Run it yourself
 
-You need Node.js 20.18.1+, Python 3.11+, a [Discord bot token](https://discord.com/developers/applications) and, for picks, a free [PropLine](https://prop-line.com) key.
+You need Node.js 22.13+, Python 3.11+, a [Discord bot token](https://discord.com/developers/applications) and, for picks, a free [PropLine](https://prop-line.com) key.
 
 ```bash
 git clone https://github.com/jasonorjasor/linegap.git
@@ -98,6 +102,7 @@ No Discord? These work from a terminal:
 npm run prop -- --player "Jalen Brunson" --stat Points --line 27.5 --chart report.png
 npm run picks:preview     # What the rules pick right now (one PropLine request)
 npm run picks:results     # The record, as text and a web page
+npm run picks:sql -- "SELECT result, COUNT(*) FROM pick_results GROUP BY result"
 npm test
 ```
 
@@ -108,13 +113,15 @@ npm test
 | `src/js/propline.js` | Reads the odds feed as a stream |
 | `src/js/picks.js` | The pick rules |
 | `src/js/picks_service.js` | The schedule: pull, pick, save, post, grade, recap |
+| `sql/picks_schema.sql` | Tables and views for the pick record |
+| `src/js/picks_db.js` | Builds the database from the saved files |
 | `src/js/picks_results.js` | The record, confidence ranges and break-even math |
 | `src/py/grade_picks.py` | Grades picks from NBA.com box scores |
 | `src/py/player_report.py` | The numbers and chart behind `/prop` |
 | `src/py/matchup.py` | Opponent defense, play types and shot charts |
 | `tests/` | Node and Python tests |
 
-**More to read:** [what is saved with each pick](docs/PICKS.md) · [hosting](docs/HOSTING.md) · [the original scoring model, its reports and SQL analytics](docs/RESEARCH.md)
+**More to read:** [what is saved with each pick](docs/PICKS.md) · [the SQL database](docs/SQL_GUIDE.md) · [hosting](docs/HOSTING.md) · [the original scoring model, its reports and SQL analytics](docs/RESEARCH.md)
 
 ## License
 

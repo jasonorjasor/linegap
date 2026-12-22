@@ -1,9 +1,10 @@
 // The record, overall and split by each detail saved with the picks. Every record ever saved is counted; nothing is dropped or regraded here.
+// The counting is done in SQL, from a database built out of the saved files (picks_db.js and sql/picks_schema.sql).
 const fs = require('fs');
 const path = require('path');
 const { RULES } = require('./picks');
+const { build, inMemory } = require('./picks_db');
 
-const FIRST_RULES = '2026-12-20';
 const ENOUGH = 100; // Below this many decided picks a group's rate says almost nothing
 // PrizePicks' standard payouts, from its help center (Payouts page, last updated December 10, 2026; checked December 21, 2026).
 // PrizePicks says payouts can be lower for some lineups, such as several players from the same game, so these are the best case.
@@ -54,94 +55,90 @@ function voidText(c) {
   return `${c.void} void${why ? ` (${why})` : ''}`;
 }
 
-function count(rows) {
-  const c = { win: 0, loss: 0, push: 0, void: 0, open: 0 };
-  const voids = {};
-  for (const row of rows) {
-    c[row.grade?.result || 'open'] += 1;
-    if (row.grade?.result !== 'void') continue;
-    const reason = VOID_REASONS[row.grade.reason] ? row.grade.reason : 'did_not_play'; // Grades from before reasons were saved
-    voids[reason] = (voids[reason] || 0) + 1;
-  }
-  const decided = c.win + c.loss;
-  return { ...c, voids, decided, rate: decided ? c.win / decided : null, range: range(c.win, decided), enough: decided >= ENOUGH };
-}
+// Each way the record is split, with its column in the pick_labels view.
+const SPLITS = Object.entries({
+  'Tip time (Eastern)': 'by_tip_time',
+  'Minutes before tip when locked': 'by_minutes_to_tip',
+  'Lineup when locked': 'by_lineup',
+  'Listed as a starter when locked': 'by_role',
+  'Own injury status': 'by_injury',
+  '20+ minute teammate out or doubtful': 'by_teammate_out',
+  '20+ minute teammate questionable': 'by_teammate_in_doubt',
+  "Books' newest line move": 'by_line_move',
+  'Books setting their own line': 'by_books',
+  'Gap size (share of the line)': 'by_gap',
+  "Books' chance on our side": 'by_chance',
+  "Point spread (player's team)": 'by_spread',
+  'Game total': 'by_total',
+  'Back-to-back': 'by_back_to_back',
+  'Stat type': 'by_stat_type',
+  'Side': 'by_side',
+  'Picks from the same game': 'by_same_game',
+  "Closing-line value (books' chance)": 'by_closing_value',
+  'PrizePicks moved its line before tip': 'by_prizepicks_move',
+  'Started the game': 'by_started',
+  'Game went to overtime': 'by_overtime',
+}).map(([name, column]) => ({ name, column }));
 
-const bucket = (value, edges, labels) => {
-  if (value === null || value === undefined || !Number.isFinite(value)) return 'unknown';
-  const i = edges.findIndex(edge => value < edge);
-  return labels[i === -1 ? labels.length - 1 : i];
-};
-const easternHour = tip => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date(tip)));
-const yesNo = value => (value === true ? 'yes' : value === false ? 'no' : 'unknown');
+// Voids from before reasons were saved count as "did not play".
+const COUNTS = `
+  COUNT(*) FILTER (WHERE result = 'win') AS win,
+  COUNT(*) FILTER (WHERE result = 'loss') AS loss,
+  COUNT(*) FILTER (WHERE result = 'push') AS push,
+  COUNT(*) FILTER (WHERE result = 'void') AS void,
+  COUNT(*) FILTER (WHERE result = 'open') AS open,
+  COUNT(*) FILTER (WHERE result = 'void' AND void_reason = 'left_first_half') AS left_first_half,
+  COUNT(*) FILTER (WHERE result = 'void' AND void_reason = 'game_not_played') AS game_not_played`;
 
-// Each split: a name, how to label one row, and whether it needs the details saved since December 21, 2026.
-// Rows saved before details existed fall under "no details saved" in those splits.
-const split = (name, of, details = true) => ({ name, of, details });
-const SPLITS = [
-  split('Tip time (Eastern)', r => bucket(easternHour(r.tip), [19, 21], ['before 7 p.m.', '7 to 8:59 p.m.', '9 p.m. or later']), false),
-  split('Minutes before tip when locked', r => bucket(r.details.timing.minutesToTip, [20, 30, 120, 240, 480], ['under 20', '20 to 29', '30 min to 2 hours', '2 to 4 hours', '4 to 8 hours', '8 hours or more'])),
-  split('Lineup when locked', r => r.details.lineup.status),
-  split('Listed as a starter when locked', r => r.details.lineup.role || 'not listed'),
-  split('Own injury status', r => (r.details.injuries.known ? r.details.injuries.own?.status || 'not listed' : 'unknown')),
-  split('20+ minute teammate out or doubtful', r => (r.details.injuries.bigOut === null ? 'unknown' : r.details.injuries.bigOut ? 'yes' : 'no')),
-  split('20+ minute teammate questionable', r => (r.details.injuries.bigInDoubt === null ? 'unknown' : r.details.injuries.bigInDoubt ? 'yes' : 'no')),
-  split("Books' newest line move", r => bucket(r.details.prices.newestMoveMinutes, [30, 120], ['within 30 min', '30 min to 2 hours', 'over 2 hours'])),
-  split('Books setting their own line', r => bucket(r.mainBooks, [4, 6], ['2 or 3', '4 or 5', '6 or 7']), false),
-  split('Gap size (share of the line)', r => bucket(Math.abs(r.booksLine - r.line) / r.line, [0.05, 0.1, 0.2], ['under 5%', '5 to 10%', '10 to 20%', '20% or more']), false),
-  split("Books' chance on our side", r => bucket(r.sideChance, [0.52, 0.55, 0.58], ['under 52%', '52 to 55%', '55 to 58%', '58% or more']), false),
-  split("Point spread (player's team)", r => bucket(r.details.game.teamSpread === null ? null : Math.abs(r.details.game.teamSpread), [5, 10], ['under 5', '5 to 9.5', '10 or more'])),
-  split('Game total', r => bucket(r.details.game.total, [220, 232], ['under 220', '220 to 231.5', '232 or more'])),
-  split('Back-to-back', r => (r.details.game.backToBack === null ? 'unknown'
-    : r.details.game.backToBack.team ? "player's team" : r.details.game.backToBack.opponent ? 'opponent only' : 'neither')),
-  split('Stat type', r => r.details.stat.group),
-  split('Side', r => r.side, false),
-  split('Picks from the same game', r => (r.details.sameGame?.picks >= 2 ? '2 or more' : '1')),
-  split("Closing-line value (books' chance)", r => (!r.close || r.close.missing || r.close.clv.chance === null ? 'no closing look'
-    : r.close.clv.chance > 0.005 ? 'moved toward our side' : r.close.clv.chance < -0.005 ? 'moved away' : 'about the same'), false),
-  split('PrizePicks moved its line before tip', r => (!r.close || r.close.missing ? 'no closing look' : yesNo(r.close.prizepicksMoved)), false),
-  split('Started the game', r => (r.grade ? yesNo(r.grade.started) : 'not graded yet'), false),
-  split('Game went to overtime', r => (r.grade ? yesNo(r.grade.overtime) : 'not graded yet'), false),
-];
-
-function groupsOf(rows, { of, details }) {
-  const groups = new Map();
-  for (const row of rows) {
-    const name = (details && !row.details ? 'no details saved' : of(row)) ?? 'unknown';
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(row);
-  }
-  return [...groups].map(([name, members]) => ({ name, ...count(members) })).sort((a, b) => b.decided - a.decided || a.name.localeCompare(b.name));
+function counted({ win, loss, push, void: voided, open, left_first_half: left, game_not_played: unplayed }) {
+  const reasons = { did_not_play: voided - left - unplayed, left_first_half: left, game_not_played: unplayed };
+  const voids = Object.fromEntries(Object.entries(reasons).filter(([, n]) => n));
+  const decided = win + loss;
+  return { win, loss, push, void: voided, open, voids, decided, rate: decided ? win / decided : null, range: range(win, decided), enough: decided >= ENOUGH };
 }
 
 /** Closing-line value: on average, did the books move toward our side between the lock and the closing look? */
-function closingValue(rows) {
-  const moves = rows.map(r => r.close?.clv?.chance).filter(Number.isFinite);
-  if (!moves.length) return { looks: 0 };
-  const mean = moves.reduce((a, b) => a + b, 0) / moves.length;
-  const sd = Math.sqrt(moves.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(moves.length - 1, 1));
-  return { looks: moves.length, mean, error: sd / Math.sqrt(moves.length), toward: moves.filter(m => m > 0.005).length, away: moves.filter(m => m < -0.005).length };
+function closingValue(db, where, values) {
+  const c = db.prepare(`
+    SELECT COUNT(clv_chance) AS looks, AVG(clv_chance) AS mean, SUM(clv_chance * clv_chance) AS squares,
+      COUNT(*) FILTER (WHERE clv_chance > 0.005) AS toward, COUNT(*) FILTER (WHERE clv_chance < -0.005) AS away
+    FROM labels WHERE ${where}`).get(...values);
+  if (!c.looks) return { looks: 0 };
+  const variance = Math.max(c.squares - c.looks * c.mean ** 2, 0) / Math.max(c.looks - 1, 1);
+  return { looks: c.looks, mean: c.mean, error: Math.sqrt(variance / c.looks), toward: c.toward, away: c.away };
 }
 
-/** Joins picks, grades and closing looks. The newest grade counts; older grade lines stay in the file, and a changed result is counted as a regrade. */
-function gather({ picks, grades, closes }) {
-  const graded = new Map();
-  const regraded = new Set();
-  for (const g of grades) { if (graded.has(g.id) && graded.get(g.id).result !== g.result) regraded.add(g.id); graded.set(g.id, g); }
-  const closed = new Map(closes.map(c => [c.id, c]));
-  return { rows: picks.map(p => ({ ...p, grade: graded.get(p.id) || null, close: closed.get(p.id) || null })), regraded: regraded.size };
-}
-
-function summarize(data) {
-  const { rows, regraded } = gather(data);
+/** The whole record from an open database. */
+function summarizeDb(db) {
+  db.exec('DROP TABLE IF EXISTS temp.labels; CREATE TEMP TABLE labels AS SELECT * FROM pick_labels'); // Worked out once, read many times
+  const older = db.prepare("SELECT DISTINCT rules FROM labels WHERE kind = 'pick' AND rules <> ? ORDER BY rules DESC").all(RULES.version).map(row => row.rules);
   // Each tier first, then the best picks under each rules version on its own, newest first.
-  const picks = rows.filter(r => r.kind === 'pick');
-  const older = [...new Set(picks.map(r => r.rules || FIRST_RULES))].filter(v => v !== RULES.version).sort().reverse();
-  const sets = [['Best picks', picks], ['Good picks', rows.filter(r => r.kind === 'good')], ...[RULES.version, ...older].map(v => [`Best picks, rules ${v}${v === RULES.version ? ' (current)' : ''}`, picks.filter(r => (r.rules || FIRST_RULES) === v)]), ['All line gaps before tip (best picks and the rest)', rows.filter(r => r.kind !== 'good')]];
+  const sets = [
+    ['Best picks', "kind = 'pick'", []],
+    ['Good picks', "kind = 'good'", []],
+    ...[RULES.version, ...older].map(v => [`Best picks, rules ${v}${v === RULES.version ? ' (current)' : ''}`, "kind = 'pick' AND rules = ?", [v]]),
+    ['All line gaps before tip (best picks and the rest)', "kind <> 'good'", []],
+  ];
+  const { first, last } = db.prepare('SELECT MIN(day) AS first, MAX(day) AS last FROM picks').get();
   return {
-    rules: RULES, regraded, breakEvens: breakEvens(), first: rows[0]?.day || null, last: rows.at(-1)?.day || null,
-    sets: sets.map(([name, members]) => ({ name, overall: count(members), closing: closingValue(members), splits: SPLITS.map(s => ({ name: s.name, groups: groupsOf(members, s) })) })),
+    rules: RULES, regraded: db.prepare('SELECT COUNT(*) AS n FROM regraded_picks').get().n, breakEvens: breakEvens(), first, last,
+    sets: sets.map(([name, where, values]) => ({
+      name,
+      overall: counted(db.prepare(`SELECT ${COUNTS} FROM labels WHERE ${where}`).get(...values)),
+      closing: closingValue(db, where, values),
+      splits: SPLITS.map(split => ({
+        name: split.name,
+        groups: db.prepare(`SELECT ${split.column} AS name, ${COUNTS} FROM labels WHERE ${where} GROUP BY 1 ORDER BY win + loss DESC, name`)
+          .all(...values).map(row => ({ name: row.name, ...counted(row) })),
+      })),
+    })),
   };
+}
+
+/** The same from records in memory: { picks, grades, closes }. */
+function summarize(data) {
+  const db = inMemory(data);
+  try { return summarizeDb(db); } finally { db.close(); }
 }
 
 const pct = (value, places = 1) => (value === null || value === undefined ? '-' : `${(value * 100).toFixed(places)}%`);
@@ -204,14 +201,11 @@ ${sets}
 </body></html>`;
 }
 
-function readJsonl(file) {
-  if (!fs.existsSync(file)) return [];
-  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } });
-}
-
 /** Builds the page from the saved files and writes it beside them. Returns the summary and the page's path. */
 function writeResults(files) {
-  const summary = summarize({ picks: readJsonl(files.picks), grades: readJsonl(files.grades), closes: readJsonl(files.closes) });
+  const db = build(files);
+  let summary;
+  try { summary = summarizeDb(db); } finally { db.close(); }
   const file = path.join(path.dirname(files.picks), 'results.html');
   fs.writeFileSync(file, html(summary));
   return { summary, file };
