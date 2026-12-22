@@ -116,6 +116,10 @@ npm test
 
 **More to read:** [what is saved with each pick](docs/PICKS.md) · [hosting](docs/HOSTING.md) · [the original scoring model, its reports and SQL analytics](docs/RESEARCH.md)
 
+## License
+
+Copyright (c) 2026 jasonorjasor. All rights reserved. You are welcome to read the code and run it to try the project, but not to copy or reuse it without permission. See [LICENSE](LICENSE).
+
 ---
 
 Experimental, and not betting advice. LineGap is not affiliated with PrizePicks, PropLine, the NBA or any sportsbook. If gambling stops being fun, call 1-800-GAMBLER in the US.

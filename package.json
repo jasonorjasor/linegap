@@ -52,7 +52,7 @@
     "prizepicks"
   ],
   "author": "jasonorjasor",
-  "license": "ISC",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "commonjs",
   "dependencies": {
     "discord.js": "^14.25.1",
