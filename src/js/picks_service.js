@@ -214,7 +214,6 @@ function createPicksService({
     const posted = [...saved, ...records].filter(r => r.kind === 'pick' || r.kind === 'good');
     const good = goodPicks(props.filter(p => pacificDay(Date.parse(p.tip)) === today), {
       now: time, taken: new Set(posted.map(r => `${r.day}|${r.playerId}`)),
-      postedToday: posted.filter(r => r.kind === 'good' && pacificDay(Date.parse(r.tip)) === today).length,
     }).filter(record => !known.has(record.id));
     if (records.length || good.length) {
       // Details are saved beside each record. They are read after the picks are chosen and never change them.
