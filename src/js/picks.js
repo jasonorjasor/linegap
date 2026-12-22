@@ -9,6 +9,11 @@ const RULES = Object.freeze({
   lockMinutes: 40, // Picks are final at the last pull before tip. Pulls are 30 minutes apart.
 });
 
+// Good picks go out through the day. They follow the same rules at any pull, with a higher bar on the books' price: on the props board's
+// saved lines (Dec 1 to 20, 2026), picks more than 40 minutes before tip went 93-85 at 52% and 46-27 at 53%. Small sample; the bar was
+// chosen on those same nights.
+const GOOD_RULES = Object.freeze({ version: '2026-12-22', minMainBooks: 2, minChance: 0.53, maxPerDay: 12, maxPerPull: 3 });
+
 const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 /** The NBA's game date, which is Eastern time. */
 const gameDay = time => DAY.format(new Date(time));
@@ -58,6 +63,18 @@ function lockGames(props, { now = Date.now(), locked = new Set(), pickedToday = 
   return { events, records };
 }
 
+/**
+ * New good picks among today's games that have not started: strongest price first, a few per pull so they spread over the day.
+ * `taken` holds "day|player" for everyone already posted today in either tier.
+ */
+function goodPicks(props, { now = Date.now(), taken = new Set(), postedToday = 0, rules = GOOD_RULES } = {}) {
+  return findCandidates(props.filter(prop => Date.parse(prop.tip) > now), rules)
+    .filter(item => item.pick && !taken.has(`${item.day}|${item.playerId}`))
+    .sort((a, b) => b.sideChance - a.sideChance || a.player.localeCompare(b.player))
+    .slice(0, Math.max(0, Math.min(rules.maxPerPull, rules.maxPerDay - postedToday)))
+    .map(({ pick, ...rest }) => ({ id: `${idOf(rest)}|good`, kind: 'good', ...rest, rules: rules.version, lockedAt: new Date(now).toISOString() }));
+}
+
 /** Wins and losses, counting only finished picks. Pushes and voids are shown apart. */
 function tally(records, grades) {
   const result = { win: 0, loss: 0, push: 0, void: 0 };
@@ -68,4 +85,4 @@ function tally(records, grades) {
   return result;
 }
 
-module.exports = { RULES, findCandidates, gameDay, lockGames, tally };
+module.exports = { GOOD_RULES, RULES, findCandidates, gameDay, goodPicks, lockGames, tally };

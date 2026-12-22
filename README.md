@@ -8,14 +8,19 @@ Discord bot for tracking PrizePicks NBA props, scoring both sides with Python an
 
 ## Daily picks
 
-Every 30 minutes on game days the bot gets that day's lines from [PropLine](https://prop-line.com) with your own key. Shortly before each game it locks the picks that meet these rules:
+Every 30 minutes on game days the bot gets that day's lines from [PropLine](https://prop-line.com) with your own key. There are two kinds of picks, each with its own channel and record:
+
+- **Best picks** (`best-picks`) are locked right before each game, at the last check. They follow the rules below.
+- **Good picks** (`good-picks`) go out through the day, as soon as a line in one of that day's later games meets rules 1 and 2 and the books give that side at least 53%. At most 3 per check and 12 a day. A good pick can come back as a best pick before tip.
+
+The rules for best picks:
 
 1. Two or more sportsbooks set their own line away from PrizePicks. Take the books' side.
 2. One prop per player: the one with the biggest gap.
 3. The books' prices at the PrizePicks line give that side at least 52%.
 4. No more than 7 a day, earliest games first (5 a day before December 22, 2026). The record counts every pick, and the results page also shows each rules version on its own.
 
-The rules come from saved lines and results from Dec 1 to Dec 18, 2026. There, picks that met them went 55-35 (61%), with 21-16 on nights not used to choose them. That is a small sample, so the picks are labeled experimental. Every pick is graded against NBA box scores, and so is every other line gap, so the rule's record is public either way.
+The rules come from saved lines and results from Dec 1 to Dec 18, 2026. There, picks that met them went 55-35 (61%), with 21-16 on nights not used to choose them. That is a small sample, so the picks are labeled experimental. The 53% bar for good picks also comes from saved lines (Dec 1 to 20): more than 40 minutes before tip, picks at 53% went 46-27 and picks at 52% went 93-85. That bar was chosen on those same nights, so expect less. Every pick is graded against NBA box scores, and so is every other line gap, so the rule's record is public either way.
 
 ### What is saved with each pick
 
@@ -36,6 +41,8 @@ npm run picks:results   # The results page: the record split by each saved detai
 ```
 
 In Discord, `/results` shows the record and attaches the same page. Only the person who asks sees it. Groups with under 100 decided picks are marked as too small to mean anything, and the page never calls the picks profitable until the whole 95% range is above break-even.
+
+Each night, once every pick is graded, a recap lists each pick's result and both records. It goes to `prizepicks-results` or `pick-results`. If a channel does not exist, its posts go to `CHANNEL_ID`.
 
 Posting is off until `POST_PICKS=true`. [docs/HOSTING.md](docs/HOSTING.md) explains running it all the time for free.
 

@@ -26,6 +26,7 @@ from stat_markets import get_stat_config
 
 VERSION = 2  # 2: early exits and postponed games are voids (December 21, 2026)
 FINAL_AFTER = timedelta(hours=4)   # A game is treated as finished this long after tip
+TEAM_FINAL_AFTER = timedelta(hours=4, minutes=30)  # Leaves NBA.com time to list everyone after the final score
 NO_SHOW_AFTER = timedelta(hours=12)  # Missing from the box score by then: the player did not play
 POSTPONED_AFTER = timedelta(hours=24)  # The team has no box score by then: the game was not played that day
 HALF_MINUTES = 239  # Both teams' minutes in a full second half add up to 240. Less means the data is incomplete
@@ -88,9 +89,11 @@ def grade(pick, rows, now, facts=None, second_half=None):
         return None
     row = rows.get(str(pick["playerId"]))
     if row is None:
+        team = pick.get("team")
+        if team and now - tip >= TEAM_FINAL_AFTER and any(r.get("TEAM_ABBREVIATION") == team and r.get("WL") for r in rows.values()):
+            return void(pick, "did_not_play")  # The team's game is final and the player is not in it
         if now - tip < NO_SHOW_AFTER:
             return None
-        team = pick.get("team")
         if any(r.get("TEAM_ABBREVIATION") == team for r in rows.values()) if team else rows:
             return void(pick, "did_not_play")
         return void(pick, "game_not_played") if now - tip >= POSTPONED_AFTER else None

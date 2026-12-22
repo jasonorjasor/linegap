@@ -98,7 +98,7 @@ test('one pull locks, saves and posts picks; a failed post loses nothing; finish
     fetchLineupsImpl: async () => ({ data: { games: [] }, remaining: 899 }),
     fetchInjuriesImpl: async () => ({ data: { players: [] }, remaining: 898 }),
     context: async () => null,
-    post: async picks => { posted.push(picks); throw new Error('Discord is down'); },
+    posts: { picks: async (tier, picks) => { posted.push([tier, picks]); throw new Error('Discord is down'); }, recap: async () => {} },
     grade: async due => due.map(d => ({ id: d.id, result: 'win', actual: 10 })),
   });
   const first = await service.tick();
