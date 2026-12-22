@@ -187,7 +187,7 @@ ${set.splits.map(s => `<h3>${escape(s.name)}</h3><table>${head}${s.groups.map(ro
 </section>`;
   }).join('\n');
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PP BOT pick record</title>
+<title>LineGap pick record</title>
 <style>
 body{font:15px/1.45 system-ui,sans-serif;max-width:980px;margin:24px auto;padding:0 16px;color:#1b1f24;background:#fff}
 h1{font-size:22px;margin:0 0 4px} h2{font-size:19px;margin:32px 0 6px;border-top:1px solid #d0d7de;padding-top:16px} h3{font-size:15px;margin:18px 0 4px}
@@ -195,7 +195,7 @@ table{border-collapse:collapse;width:100%;table-layout:fixed;font-variant-numeri
 tr.few td{color:#6e7781} .note{color:#57606a} .big{font-size:28px;font-weight:600;margin:4px 0} .big span{font-size:18px;color:#57606a}
 @media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3} th,.note,.big span{color:#9198a1} tr.few td{color:#7d8590} td,th{border-color:#30363d} h2{border-color:#30363d}}
 </style></head><body>
-<h1>PP BOT pick record</h1>
+<h1>LineGap pick record</h1>
 <p class="note">Current rules version ${escape(summary.rules.version)}, at most ${summary.rules.maxPerDay} picks a day.${summary.first ? ` Games from ${escape(summary.first)}${summary.last !== summary.first ? ` to ${escape(summary.last)}` : ''}.` : ''} Experimental, not betting advice. Pushes and voids are shown apart and never count as losses. A pick is void when the player did not play, when the game was not played, or when a losing More pick's player left in the first half and did not return. The last one is our reading of PrizePicks' reboot rule from the box score; PrizePicks makes its own call. Open means not graded yet. Groups under ${ENOUGH} decided picks are greyed out: they are too small to mean anything.</p>
 <h3>Break-even win rate per pick</h3>
 <table><tr><th>Entry</th><th>Break-even</th></tr>${summary.breakEvens.map(b => `<tr><td>${escape(b.entry)}</td><td>${pct(b.rate)}</td></tr>`).join('')}</table>

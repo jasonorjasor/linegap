@@ -55,7 +55,7 @@ const enqueue = createQueue();
 
 async function getReport({ player, stat, line }, { run = runPython } = {}) {
   return enqueue(async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-bot-'));
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'linegap-'));
     const chart = path.join(directory, 'report.png');
     try {
       // "--name=value" keeps typed text from being read as another option.
