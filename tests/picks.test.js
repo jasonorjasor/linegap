@@ -70,8 +70,8 @@ test('the rules take the books\' side once per player and need the books\' price
   assert.equal(by[6].pick, false);
 });
 
-test('games lock shortly before tip, once, and picks stop at five a day', () => {
-  const props = Array.from({ length: 7 }, (_, i) => ({ tip: TIP, eventId: 'e1', playerId: String(i), player: `P${i}`, stat: 'Points', line: 10.5, booksLine: 11.5, mainBooks: 2, chance: 0.6, priceBooks: 1 }));
+test('games lock shortly before tip, once, and picks stop at the daily cap', () => {
+  const props = Array.from({ length: RULES.maxPerDay + 2 }, (_, i) => ({ tip: TIP, eventId: 'e1', playerId: String(i), player: `P${i}`, stat: 'Points', line: 10.5, booksLine: 11.5, mainBooks: 2, chance: 0.6, priceBooks: 1 }));
   const later = { ...props[0], playerId: '99', eventId: 'e2', tip: '2026-12-21T02:00:00Z' };
   const { events, records } = lockGames([...props, later], { now: NOW });
   assert.deepEqual(events, ['e1']);
