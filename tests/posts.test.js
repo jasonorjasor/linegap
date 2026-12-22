@@ -5,19 +5,19 @@ const os = require('os');
 const path = require('path');
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-posts-'));
-const { GOOD_RULES, goodPicks } = require('../src/js/picks');
+const { goodPicks } = require('../src/js/picks');
 const { createPicksService, files, readJsonl } = require('../src/js/picks_service');
-const { buildPicksEmbed, buildRecapEmbed, channelFor } = require('../src/js/posts');
+const { buildPicksEmbed, buildRecapEmbed, channelFor, createPosts } = require('../src/js/posts');
 
 const NOW = Date.parse('2026-12-22T18:05:00Z'); // 10:05 a.m. Pacific
 const TIP = '2026-12-23T00:00:00Z'; // 4 p.m. Pacific
 const prop = (id, extra = {}) => ({ tip: TIP, eventId: 'e1', playerId: String(id), player: `P${id}`, stat: 'Points', line: 10.5, booksLine: 11.5, mainBooks: 2, chance: 0.54, priceBooks: 1, ...extra });
 
-test('good picks need 53%, take the strongest first, spread over pulls, and stop at the daily cap', () => {
+test('good picks need 53%, take the strongest first, and have no limit', () => {
   const props = [prop(1), prop(2, { chance: 0.525 }), prop(3, { chance: 0.57 }), prop(4), prop(5), prop(6, { tip: '2026-12-22T18:00:00Z', chance: 0.6 })];
-  assert.deepEqual(goodPicks(props, { now: NOW }).map(p => p.playerId), ['3', '1', '4']);
+  assert.deepEqual(goodPicks(props, { now: NOW }).map(p => p.playerId), ['3', '1', '4', '5']);
   assert.deepEqual(goodPicks(props, { now: NOW, taken: new Set(['2026-12-22|3', '2026-12-22|1']) }).map(p => p.playerId), ['4', '5']);
-  assert.equal(goodPicks(props, { now: NOW, postedToday: GOOD_RULES.maxPerDay - 1 }).length, 1);
+  assert.equal(goodPicks(Array.from({ length: 40 }, (_, i) => prop(i)), { now: NOW }).length, 40);
   assert.equal(goodPicks(props, { now: NOW })[0].id, '2026-12-22|3|Points|good');
 });
 
@@ -75,6 +75,16 @@ test('an ungraded pick holds the recap only until the next morning', async () =>
   assert.equal(recaps.length, 0);
   await service.recapDue(Date.parse('2026-12-23T17:05:00Z'), {});
   assert.match(recaps[0].description, /not graded yet/);
+});
+
+test('a long list is split into posts that fit Discord', async () => {
+  const sent = [];
+  const main = { name: 'main', send: async ({ embeds }) => sent.push(embeds[0].toJSON()) };
+  const posts = createPosts({ channels: { fetch: async () => main } }, { CHANNEL_ID: 'main' });
+  const picks = Array.from({ length: 23 }, (_, i) => ({ ...prop(i), side: 'More', sideChance: 0.54, game: 'Portland Trail Blazers at Oklahoma City Thunder' }));
+  await posts.picks('good', picks, { win: 0, loss: 0 }, new Map());
+  assert.equal(sent.length, 3);
+  assert.ok(sent.every(e => e.description.length < 4096));
 });
 
 test('posts read clearly, and each goes to its own channel when that channel exists', async () => {
