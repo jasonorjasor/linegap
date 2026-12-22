@@ -11,7 +11,7 @@ The bot can run on [Railway](https://railway.com)'s free plan: no card, $5 of us
    | Name | Value |
    |---|---|
    | `DISCORD_TOKEN` | The bot's token from the Discord Developer Portal |
-   | `CHANNEL_ID` | The main channel. Posts go here when a `best-picks`, `good-picks` or `prizepicks-results` channel does not exist |
+   | `CHANNEL_ID` | The main channel. Posts go here when a `prizepick-best-picks`, `prizepick-good-picks` or `prizepicks-results` channel does not exist |
    | `BEST_CHANNEL_ID`, `GOOD_CHANNEL_ID`, `RECAP_CHANNEL_ID` | Optional: only if those channels have other names |
    | `PROPLINE_API_KEY` | Your own key from prop-line.com. Leave it out to run `/prop` only |
    | `POST_PICKS` | `false` until you want picks posted |
