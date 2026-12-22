@@ -36,15 +36,13 @@ A real nightly recap, from the bot's first day:
 ## How it works
 
 ```mermaid
-flowchart LR
-  A[PropLine API<br>PrizePicks + sportsbooks] -->|every 30 min| B[Read and compact<br>one game at a time]
-  B --> C[Pick rules]
-  C --> D[(Append-only<br>JSONL log)]
-  C --> E[Discord posts]
-  F[NBA.com box scores] --> G[Python grader]
-  D --> G
-  G --> D
-  D --> H[Recap and /results]
+flowchart TD
+  A["PropLine API: PrizePicks and sportsbook lines"] -->|every 30 minutes| B["Compare lines, apply the pick rules"]
+  B --> C["Post to Discord"]
+  B --> D[("Pick log")]
+  E["NBA.com box scores"] --> F["Python grader"]
+  D --> F
+  F --> G["Nightly recap and /results"]
 ```
 
 **The rules for a pick:**
