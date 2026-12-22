@@ -10,8 +10,8 @@ Discord bot for tracking PrizePicks NBA props, scoring both sides with Python an
 
 Every 30 minutes on game days the bot gets that day's lines from [PropLine](https://prop-line.com) with your own key. There are two kinds of picks, each with its own channel and record:
 
-- **Best picks** (`best-picks`) are locked right before each game, at the last check. They follow the rules below.
-- **Good picks** (`good-picks`) go out through the day, as soon as a line in one of that day's later games meets rules 1 and 2 and the books give that side at least 53%. At most 3 per check and 12 a day. A good pick can come back as a best pick before tip.
+- **Best picks** (`prizepick-best-picks`) are locked right before each game, at the last check. They follow the rules below.
+- **Good picks** (`prizepick-good-picks`) go out through the day, as soon as a line in one of that day's later games meets rules 1 and 2 and the books give that side at least 53%. At most 3 per check and 12 a day. A good pick can come back as a best pick before tip.
 
 The rules for best picks:
 

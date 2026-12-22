@@ -5,8 +5,8 @@ const ZONE = 'America/Los_Angeles';
 const DISCLAIMER = 'Experimental, not betting advice.';
 // A channel is found by its ID if one is set, then by name in the same server, then CHANNEL_ID takes the post.
 const CHANNELS = {
-  best: { env: 'BEST_CHANNEL_ID', names: ['best-picks'] },
-  good: { env: 'GOOD_CHANNEL_ID', names: ['good-picks'] },
+  best: { env: 'BEST_CHANNEL_ID', names: ['prizepick-best-picks', 'best-picks'] },
+  good: { env: 'GOOD_CHANNEL_ID', names: ['prizepick-good-picks', 'good-picks'] },
   recap: { env: 'RECAP_CHANNEL_ID', names: ['prizepicks-results', 'pick-results'] },
 };
 const VOID_WHY = { did_not_play: 'did not play', left_first_half: 'left in the first half', game_not_played: 'game not played' };
