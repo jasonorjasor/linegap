@@ -23,7 +23,7 @@ The rules above decide the picks. These details are saved beside every locked li
 
 - **At the lock:** minutes until tip; whether the team's lineup was confirmed, expected or unknown, and the player's role; the player's injury status and any teammate out or questionable, with season minutes; each book's line and how old its price is; the gap and the books' chance on our side; the point spread, game total and back-to-backs; single stat, combo or small line (0.5 or 1.5); how many picks share the game; and the pick'em apps' and newer books' lines, saved only.
 - **About 10 minutes before tip:** a closing look at PrizePicks' line and the books' line and price, and the closing-line value: whether the books moved toward our side after the pick. That shows whether the rule finds value long before wins and losses can.
-- **After the game:** win, loss, push, or did not play (never a loss); minutes played; whether the player started; and overtime. Totals follow the official box score, overtime included.
+- **After the game:** win, loss, push, or void (never a loss). A pick is void when the player did not play, the game was postponed, or a losing More pick's player left in the first half and did not return (our reading of PrizePicks' [reboot rule](https://www.prizepicks.com/nba-reboots) from the box score, not its own ruling). Also saved: minutes played; whether the player started; and overtime. Totals follow the official box score, overtime included.
 
 Books that copy another book's prices (Unibet, BetParx and BallyBet copy BetRivers; Courtside and DK Predictions copy DraftKings; Bet99 copies Sportzino) are never requested and never counted.
 
