@@ -41,7 +41,7 @@
     "test:collection": "node --test tests/collection.test.js",
     "test:markets": "python -m unittest discover -s tests -p test_stat_markets.py",
     "test:archive": "python -m unittest discover -s tests -p test_archive.py",
-    "test:commands": "python -m unittest discover -s tests -p test_player_report.py && node --test tests/prop_command.test.js",
+    "test:commands": "python -m unittest discover -s tests -p test_player_report.py && python -m unittest discover -s tests -p test_matchup.py && node --test tests/prop_command.test.js",
     "test:picks": "python -m unittest discover -s tests -p test_grade_picks.py && python -m unittest discover -s tests -p test_pick_context.py && node --test tests/picks.test.js tests/pick_details.test.js tests/posts.test.js"
   },
   "keywords": [

@@ -1,13 +1,14 @@
 // Answers slash commands. Runs on its own, apart from prop collection and alerts.
 require('dotenv').config({ quiet: true });
 const { Client, Events, GatewayIntentBits } = require('discord.js');
-const { getReport, listPlayers } = require('./player_report');
+const { getReport, listPlayers, refreshMatchups } = require('./player_report');
 const { createPropCommand } = require('./prop_command');
 const { createPosts } = require('./posts');
 const { createPicksService, files } = require('./picks_service');
 const { createResultsCommand } = require('./results_command');
 
 const PLAYER_REFRESH_MS = 12 * 3600 * 1000;
+const TABLE_RETRY_MS = 3600 * 1000;
 let players = [];
 
 async function refreshPlayers() {
@@ -18,6 +19,17 @@ async function refreshPlayers() {
     // On a cloud server this usually means NBA.com is not answering that server. /prop then needs another stats source.
     console.error('[bot] Could not load the player list from NBA.com:', error.message);
   }
+}
+
+/** Tables for the matchup section of /prop. Anything that failed is tried again in an hour. */
+async function refreshTables() {
+  let failed;
+  try {
+    failed = Object.entries(await refreshMatchups()).filter(([, result]) => result !== 'ok').map(([name, result]) => `${name} (${result})`);
+  } catch (error) { failed = [error.message]; }
+  if (failed.length) console.error('[bot] Matchup tables not loaded:', failed.join('; '));
+  else console.log('[bot] Matchup tables ready.');
+  setTimeout(refreshTables, failed.length ? TABLE_RETRY_MS : PLAYER_REFRESH_MS).unref();
 }
 
 async function main() {
@@ -45,6 +57,7 @@ async function main() {
   await refreshPlayers();
   setInterval(refreshPlayers, PLAYER_REFRESH_MS).unref();
   await client.login(process.env.DISCORD_TOKEN);
+  refreshTables();
 }
 
 if (require.main === module) main().catch(error => { console.error('[bot]', error.message); process.exitCode = 1; });

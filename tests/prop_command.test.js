@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { STATS, buildPropEmbed, createPropCommand, definition, suggestions } = require('../src/js/prop_command');
+const { STATS, buildMatchupEmbed, buildPropEmbed, createPropCommand, definition, suggestions } = require('../src/js/prop_command');
 const { UserError, createQueue, getReport } = require('../src/js/player_report');
 const { register } = require('../src/js/register_commands');
 
@@ -52,6 +52,32 @@ test('a result answers within Discord\'s limit, then shows the record and chart'
 test('last season\'s numbers are labeled', () => {
   const embed = buildPropEmbed({ ...report, season: '2025-26', currentSeason: false }).toJSON();
   assert.match(embed.description, /No games yet this season\. These are from 2025-26/);
+});
+
+const matchup = { game: { start: '2026-12-24T00:30:00Z', home: true, opponent: 'UTA' }, defense: [117.43, 26, 30],
+  position: { label: 'guards', allows: [18.54, 30, 30] }, plays: [{ label: 'Isolation', share: 0.168, points: 0.736, allows: [0.783, 3, 30] }] };
+
+test('the matchup shows the opponent, position, play types and shot chart', async () => {
+  const command = createPropCommand({ getPlayers: () => players, getReport: async () => ({ report: { ...report, matchup }, chart: Buffer.from('a'), shots: Buffer.from('b') }) });
+  const event = interaction();
+  await command.execute(event);
+  const sent = event.calls[1][1];
+  assert.deepEqual(sent.files.map(file => file.name), ['report.png', 'shots.png']);
+  const embed = sent.embeds[1].toJSON();
+  assert.equal(embed.title, 'Next: vs UTA');
+  assert.equal(embed.description, '<t:1798072200:f>');
+  assert.equal(embed.image.url, 'attachment://shots.png');
+  assert.deepEqual(embed.fields.map(field => field.value), [
+    '**117.4** a game to all players, 5th most\n**18.5** per 36 minutes to guards, most',
+    '**Isolation** (17% of plays): 0.74 points each. UTA allows 0.78, 3rd fewest.']);
+});
+
+test('the matchup shows only what is known', () => {
+  assert.equal(buildMatchupEmbed(report, false), null);
+  assert.equal(buildMatchupEmbed({ ...report, matchup: { game: matchup.game, defense: null } }, false), null);
+  const chartOnly = buildMatchupEmbed({ ...report, matchup: { game: null, defense: null, plays: [] } }, true).toJSON();
+  assert.equal(chartOnly.title, 'Shot chart');
+  assert.equal(chartOnly.fields, undefined);
 });
 
 test('people see helpful errors, never internal ones', async () => {
