@@ -16,6 +16,16 @@ The rules for best picks:
 
 The rules come from saved lines and results from Dec 1 to Dec 18, 2026. There, picks that met them went 55-35 (61%), with 21-16 on nights not used to choose them. That is a small sample, so the picks are labeled experimental. The 53% bar for good picks also comes from saved lines (Dec 1 to 20): more than 40 minutes before tip, picks at 53% went 46-27 and picks at 52% went 93-85. That bar was chosen on those same nights, so expect less. Every pick is graded against NBA box scores, and so is every other line gap, so the rule's record is public either way.
 
+## A private test: prices first
+
+The rules take each player's biggest gap and then check its price. When the books have no price at that number, the player is dropped, even if another prop has a smaller gap and a good price. Since December 22, 2026 the bot also saves the picks it would add by checking prices first. On saved lines from Dec 1 to 21 those went 43-36 (54%), about break-even, while the current rule went 61-43 before the daily limit.
+
+These are saved with the kind `test`, with no daily limit, and graded like the rest. They are never posted, and they are not in the recap or `/results`. The rules will only change if the new results hold up. To see them so far:
+
+```bash
+npm run picks:sql -- "SELECT result, COUNT(*) AS picks FROM pick_results WHERE kind = 'test' GROUP BY result"
+```
+
 ## What is saved with each pick
 
 The rules above decide the picks. These details are saved beside every locked line gap, picks and the rest, so later tests can show which ones matter. None of them changes a pick.

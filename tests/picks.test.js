@@ -137,3 +137,45 @@ test('the key goes only in a header, and PropLine errors say what happened witho
   assert.equal(asked.options.headers['X-API-Key'], 'secret-key');
   await assert.rejects(fetchLines({ key: '' }), /not set/);
 });
+
+test('the private test keeps players the price check drops, without touching the real picks', () => {
+  const base = { tip: TIP, eventId: 'e1', mainBooks: 3, priceBooks: 2 };
+  const props = [
+    { ...base, playerId: '1', player: 'A', stat: 'Rebounds', line: 7, booksLine: 7.5, chance: null, priceBooks: 0 }, // Biggest gap, no price
+    { ...base, playerId: '1', player: 'A', stat: 'Points', line: 20.5, booksLine: 21.5, chance: 0.54 },
+    { ...base, playerId: '2', player: 'B', stat: 'Points', line: 10.5, booksLine: 11.5, chance: 0.56 }, // Already a best pick
+    { ...base, playerId: '3', player: 'C', stat: 'Points', line: 10.5, booksLine: 11.5, chance: 0.5 }, // Nothing passes
+  ];
+  const { records, tests } = lockGames(props, { now: NOW });
+  assert.deepEqual(records.map(r => [r.playerId, r.stat, r.kind]), [['2', 'Points', 'pick'], ['3', 'Points', 'tracked'], ['1', 'Rebounds', 'tracked']]);
+  assert.deepEqual(tests.map(r => [r.id, r.kind, r.side, r.rules]), [['2026-12-20|1|Points|test', 'test', 'More', '2026-12-22-prices-first']]);
+});
+
+test('private test picks are saved and graded, but never posted, recapped or counted', async () => {
+  for (const file of [files.picks, files.grades, files.closes, files.state]) fs.rmSync(file, { force: true });
+  const whole = { key: 'player_points', line_type: 'main' };
+  const books = [
+    book('prizepicks', [market(pair(8.5, -137, -137, { dfs_odds_type: 'standard' })), { ...whole, outcomes: pair(4, -137, -137, { dfs_odds_type: 'standard' }) }]),
+    ...['draftkings', 'fanduel'].map(key => book(key, [market(pair(9.5, -110, -110)), market(pair(8.5, -140, 110), { line_type: 'alternate' }), { ...whole, outcomes: pair(5.5, -110, -110) }])),
+  ];
+  const posted = [];
+  let time = NOW;
+  const service = createPicksService({
+    key: 'k', now: () => time, log: () => {}, context: async () => null,
+    posts: { picks: async (...args) => { posted.push(args); }, recap: async (...args) => { posted.push(args); } },
+    fetchLinesImpl: async () => ({ events: time === NOW ? [event({ books })] : [], remaining: 900 }),
+    fetchLineupsImpl: async () => ({ data: {}, remaining: 899 }), fetchInjuriesImpl: async () => ({ data: {}, remaining: 898 }),
+    grade: async due => due.map(({ id }) => ({ id, result: 'win', version: 2 })),
+  });
+  await service.tick();
+  const saved = readJsonl(files.picks);
+  assert.deepEqual(saved.map(r => [r.kind, r.stat]), [['tracked', 'Points'], ['test', 'Rebounds']]);
+  assert.ok(saved[1].details);
+  time += 5 * 3600000;
+  await service.tick();
+  assert.equal(readJsonl(files.grades).length, 2);
+  assert.deepEqual(posted, []);
+  const { summarize } = require('../src/js/picks_results');
+  const { sets } = summarize({ picks: saved, grades: readJsonl(files.grades), closes: [] });
+  assert.deepEqual(sets.map(s => s.overall.win), [0, 0, 0, 1]);
+});

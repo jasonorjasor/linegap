@@ -207,43 +207,45 @@ function createPicksService({
 
     const pickedToday = new Map();
     for (const record of saved) if (record.kind === 'pick') pickedToday.set(record.day, (pickedToday.get(record.day) || 0) + 1);
-    const { events, records: found } = lockGames(props, { now: time, locked: new Set(state.lockedEvents || []), pickedToday });
+    const { events, records: found, tests: extras } = lockGames(props, { now: time, locked: new Set(state.lockedEvents || []), pickedToday });
     const known = new Set(saved.map(record => record.id));
     const records = found.filter(record => !known.has(record.id)); // After a crash between saving picks and saving state
+    const tests = extras.filter(record => !known.has(record.id)); // Saved and graded, never posted
     // Good picks: today's games only, never a player already posted today, and never an extra PropLine request.
     const posted = [...saved, ...records].filter(r => r.kind === 'pick' || r.kind === 'good');
     const good = goodPicks(props.filter(p => pacificDay(Date.parse(p.tip)) === today), {
       now: time, taken: new Set(posted.map(r => `${r.day}|${r.playerId}`)),
     }).filter(record => !known.has(record.id));
-    if (records.length || good.length) {
+    const saving = [...records, ...good, ...tests];
+    if (saving.length) {
       // Details are saved beside each record. They are read after the picks are chosen and never change them.
       const lineups = records.length ? await extra('Lineups', fetchLineupsImpl, state, time) : null;
       const injuries = records.length ? await extra('Injuries', fetchInjuriesImpl, state, time) : null;
       const byEvent = new Map(lines.events.map(event => [String(event.id), event]));
       const facts = new Map();
-      for (const day of new Set([...records, ...good].map(r => r.day))) facts.set(day, await contextFor(day));
+      for (const day of new Set(saving.map(r => r.day))) facts.set(day, await contextFor(day));
       const count = (eventId, kind) => records.filter(r => r.eventId === eventId && (!kind || r.kind === kind)).length;
-      for (const record of [...records, ...good]) {
+      for (const record of saving) {
         const event = byEvent.get(record.eventId);
         record.details = describe(record, {
           event, game: event ? readGame(event) : null, lineups, injuries, context: facts.get(record.day),
-          sameGame: record.kind === 'good' ? null : { picks: count(record.eventId, 'pick'), gaps: count(record.eventId) },
+          sameGame: record.kind === 'good' || record.kind === 'test' ? null : { picks: count(record.eventId, 'pick'), gaps: count(record.eventId) },
         });
         record.detailsVersion = DETAILS_VERSION;
         delete record.extra;
       }
       state.pending = state.pending || {};
-      for (const record of [...records, ...good]) {
+      for (const record of saving) {
         const tip = Date.parse(record.tip);
         const closeAt = Math.max(tip - CLOSE_BEFORE_MINUTES * 60000, time + CLOSE_AFTER_LOCK_MINUTES * 60000);
         if (closeAt < tip) state.pending[record.eventId] = { tip: record.tip, closeAt: new Date(closeAt).toISOString() };
       }
     }
-    appendJsonl(files.picks, [...records, ...good]);
+    appendJsonl(files.picks, saving);
     // Only the last day of games is kept, so this list stays short.
     state.lockedEvents = [...new Set([...(state.lockedEvents || []), ...events])].slice(-60);
     const picks = records.filter(record => record.kind === 'pick');
-    log(`[picks] ${props.length} lines, ${records.length} gaps locked, ${picks.length} best picks, ${good.length} good picks${closed ? `, ${closed} closing looks` : ''}. ${state.remaining ?? '?'} requests left today.`);
+    log(`[picks] ${props.length} lines, ${records.length} gaps locked, ${picks.length} best picks, ${good.length} good picks${tests.length ? `, ${tests.length} private test picks` : ''}${closed ? `, ${closed} closing looks` : ''}. ${state.remaining ?? '?'} requests left today.`);
     if (posts && (picks.length || good.length)) {
       const grades = new Map(readJsonl(files.grades).map(g => [g.id, g]));
       const early = new Map(saved.filter(r => r.kind === 'good' && pacificDay(Date.parse(r.tip)) === today).map(r => [r.playerId, r]));
@@ -256,7 +258,7 @@ function createPicksService({
         }
       }
     }
-    return { props: props.length, locked: records.length, picks, good, closed };
+    return { props: props.length, locked: records.length, picks, good, tests, closed };
   }
 
   async function gradeDue(time) {

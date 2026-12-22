@@ -14,30 +14,37 @@ const RULES = Object.freeze({
 // chosen on those same nights.
 const GOOD_RULES = Object.freeze({ version: '2026-12-22', minMainBooks: 2, minChance: 0.53 });
 
+// A private test, started December 22, 2026. The rules above take each player's biggest gap and then check its price, so a player is dropped when
+// the books have no price at that number. This checks prices first. On saved lines (Dec 1 to 21) the picks it adds went 43-36, about break-even.
+// They are saved as "test", with no daily limit, and graded. They are never posted and never part of the record.
+const TEST_RULES = Object.freeze({ ...RULES, version: '2026-12-22-prices-first' });
+
 const DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 /** The NBA's game date, which is Eastern time. */
 const gameDay = time => DAY.format(new Date(time));
 
+/** Our side of one line gap, the books' chance of it, and whether the price check passes. */
+function rate(prop, rules) {
+  const side = prop.booksLine > prop.line ? 'More' : 'Less';
+  const sideChance = prop.chance === null ? null : side === 'More' ? prop.chance : 1 - prop.chance;
+  return { side, sideChance, pick: prop.priceBooks >= 1 && sideChance !== null && sideChance >= rules.minChance };
+}
+
 /**
  * Where the books put their own line away from PrizePicks: take the books' side, one prop per player.
  * Each entry says whether it is a pick, so the record can also show the rule without the price check.
+ * With `pricesFirst`, only props that pass the price check compete to be the player's prop.
  */
-function findCandidates(props, rules = RULES) {
+function findCandidates(props, rules = RULES, { pricesFirst = false } = {}) {
   const best = new Map();
   for (const prop of props) {
     if (prop.booksLine === null || prop.mainBooks < rules.minMainBooks || prop.booksLine === prop.line || !(prop.line > 0)) continue;
+    if (pricesFirst && !rate(prop, rules).pick) continue;
     const size = Math.abs(prop.booksLine - prop.line) / prop.line;
     const id = `${gameDay(prop.tip)}|${prop.playerId}`;
     if (!best.has(id) || size > best.get(id).size) best.set(id, { prop, size });
   }
-  return [...best.values()].map(({ prop }) => {
-    const side = prop.booksLine > prop.line ? 'More' : 'Less';
-    const sideChance = prop.chance === null ? null : side === 'More' ? prop.chance : 1 - prop.chance;
-    return {
-      ...prop, day: gameDay(prop.tip), side, sideChance,
-      pick: prop.priceBooks >= 1 && sideChance !== null && sideChance >= rules.minChance,
-    };
-  });
+  return [...best.values()].map(({ prop }) => ({ ...prop, day: gameDay(prop.tip), ...rate(prop, rules) }));
 }
 
 const idOf = item => `${item.day}|${item.playerId}|${item.stat}`;
@@ -45,11 +52,17 @@ const idOf = item => `${item.day}|${item.playerId}|${item.stat}`;
 /**
  * Lock the games starting before the next pull. Returns new records only; games already locked are skipped.
  * Picks are numbered in tip order and stop at the daily cap. The rest are kept as "tracked" for the record.
+ * `tests` holds the private test's extra picks: players whose biggest gap fails the price check but who have another prop that passes.
  */
 function lockGames(props, { now = Date.now(), locked = new Set(), pickedToday = new Map(), rules = RULES } = {}) {
   const soon = props.filter(prop => !locked.has(prop.eventId) && Date.parse(prop.tip) - now <= rules.lockMinutes * 60000);
   const events = [...new Set(soon.map(prop => prop.eventId))];
-  const records = findCandidates(soon, rules)
+  const candidates = findCandidates(soon, rules);
+  const passed = new Set(candidates.filter(item => item.pick).map(item => `${item.day}|${item.playerId}`));
+  const tests = findCandidates(soon, TEST_RULES, { pricesFirst: true })
+    .filter(item => !passed.has(`${item.day}|${item.playerId}`))
+    .map(({ pick, ...rest }) => ({ id: `${idOf(rest)}|test`, kind: 'test', ...rest, rules: TEST_RULES.version, lockedAt: new Date(now).toISOString() }));
+  const records = candidates
     .sort((a, b) => a.tip.localeCompare(b.tip) || (b.sideChance ?? 0) - (a.sideChance ?? 0) || a.player.localeCompare(b.player))
     .map(item => {
       let kind = 'tracked';
@@ -60,7 +73,7 @@ function lockGames(props, { now = Date.now(), locked = new Set(), pickedToday = 
       const { pick, ...rest } = item;
       return { id: idOf(item), kind, ...rest, rules: rules.version, lockedAt: new Date(now).toISOString() };
     });
-  return { events, records };
+  return { events, records, tests };
 }
 
 /**
@@ -84,4 +97,4 @@ function tally(records, grades) {
   return result;
 }
 
-module.exports = { GOOD_RULES, RULES, findCandidates, gameDay, goodPicks, lockGames, tally };
+module.exports = { GOOD_RULES, RULES, TEST_RULES, findCandidates, gameDay, goodPicks, lockGames, tally };
