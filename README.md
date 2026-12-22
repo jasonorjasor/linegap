@@ -13,7 +13,7 @@ Every 30 minutes on game days the bot gets that day's lines from [PropLine](http
 1. Two or more sportsbooks set their own line away from PrizePicks. Take the books' side.
 2. One prop per player: the one with the biggest gap.
 3. The books' prices at the PrizePicks line give that side at least 52%.
-4. No more than 7 a day, earliest games first (5 a day before December 22, 2026). Each rules version keeps its own record.
+4. No more than 7 a day, earliest games first (5 a day before December 22, 2026). The record counts every pick, and the results page also shows each rules version on its own.
 
 The rules come from saved lines and results from Dec 1 to Dec 18, 2026. There, picks that met them went 55-35 (61%), with 21-16 on nights not used to choose them. That is a small sample, so the picks are labeled experimental. Every pick is graded against NBA box scores, and so is every other line gap, so the rule's record is public either way.
 
