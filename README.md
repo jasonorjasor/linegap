@@ -8,6 +8,8 @@ Every 30 minutes on game days, LineGap compares PrizePicks' lines with seven spo
 
 Built with Node.js, Python, discord.js, pandas and Docker. It runs around the clock on Railway.
 
+**[Join the Discord server](https://discord.gg/CUK6bruJMS)** to see the picks and nightly recaps live, or to try `/prop` yourself.
+
 ## What it posts
 
 A real nightly recap, from the bot's first day:
