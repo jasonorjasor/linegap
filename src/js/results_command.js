@@ -10,17 +10,17 @@ function createResultsCommand({ files, write = writeResults, log = console.error
   return {
     definition,
     async execute(interaction) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral }); // Discord allows 3 seconds for a first answer
       try {
         const { summary, file } = write(files);
-        await interaction.reply({
+        await interaction.editReply({
           content: text(summary).slice(0, 1900),
           files: [new AttachmentBuilder(file, { name: 'pick-record.html' })],
-          flags: MessageFlags.Ephemeral,
           allowedMentions: { parse: [] },
         });
       } catch (error) {
         log('[results]', error.message);
-        await interaction.reply({ content: 'The record could not be read right now.', flags: MessageFlags.Ephemeral });
+        await interaction.editReply({ content: 'The record could not be read right now.' });
       }
     },
   };

@@ -1,5 +1,48 @@
 # How SQL works in LineGap
 
+LineGap has two SQLite databases. The first holds the live bot's picks and powers `/results`. The second belongs to the original scoring model.
+
+## The live picks database
+
+The bot saves picks, grades and closing looks in files it only ever adds to. Those files are the permanent record. `src/js/picks_db.js` builds `picks.sqlite3` beside them, in one transaction, each time `/results` runs. The database is a copy: it can be deleted or redesigned without losing a pick, and it cannot drift from the files.
+
+| Name | Kind | What it holds |
+| --- | --- | --- |
+| `picks` | Table | One row per saved line gap, with the details known at the time |
+| `grades` | Table | Every grade ever written, in order. A correction is a new row |
+| `closes` | Table | Where the lines stood just before tip |
+| `latest_grades` | View | The newest grade for each pick (`ROW_NUMBER`) |
+| `regraded_picks` | View | Picks whose result ever changed (`LAG`) |
+| `pick_results` | View | Each pick joined to its newest grade and closing look |
+| `pick_labels` | View | `pick_results` plus 21 labels, such as gap size and tip time |
+
+`kind` is `pick` for best picks, `good` for good picks, and `tracked` for line gaps that were saved but never posted. The schema is in [`sql/picks_schema.sql`](../sql/picks_schema.sql).
+
+Run any query with `npm run picks:sql -- "..."`. The connection is read-only. Some to try:
+
+```sql
+-- Win rate by gap size, for posted picks
+SELECT by_gap, SUM(result = 'win') AS wins, SUM(result = 'loss') AS losses,
+       ROUND(100.0 * SUM(result = 'win') / NULLIF(SUM(result IN ('win', 'loss')), 0), 1) AS win_pct
+FROM pick_labels WHERE kind IN ('pick', 'good')
+GROUP BY by_gap ORDER BY wins + losses DESC;
+
+-- The running record after each day
+SELECT day, SUM(SUM(result = 'win')) OVER (ORDER BY day) AS wins,
+       SUM(SUM(result = 'loss')) OVER (ORDER BY day) AS losses
+FROM pick_results WHERE kind = 'pick' GROUP BY day ORDER BY day;
+
+-- Did picks win more often when the books moved toward our side?
+SELECT by_closing_value, COUNT(*) AS picks, SUM(result = 'win') AS wins, SUM(result = 'loss') AS losses
+FROM pick_labels WHERE kind IN ('pick', 'good') GROUP BY by_closing_value;
+```
+
+Small groups say very little. `/results` shows a 95% range beside every rate for that reason.
+
+## The original scoring model's database
+
+The rest of this guide covers the older research tools.
+
 SQL is the language we use to ask structured questions about the bot's history. SQLite is the database engine that runs those queries. Here it stores everything in one local file: `data/active/props_analytics.sqlite3`. It needs no separate database server or paid service.
 
 The bot still saves posted alerts and grading events in JSONL files (one JSON record per line). Those active files and their archives are the authoritative history. SQL is a reproducible analytics copy of that history. Starting the bot or grading a prop does not automatically refresh this copy.

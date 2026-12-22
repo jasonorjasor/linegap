@@ -23,7 +23,7 @@ For the live bot, start with the [main README](../README.md). More on this half:
 
 ## Requirements
 
-- Node.js 20.18.1+ (required by the current installed dependency tree)
+- Node.js 22.13+ (it includes the SQLite module the bot uses)
 - Python 3.11+ (`datetime.UTC` is used)
 - `npm install`
 - Python packages used by the analytics scripts:
