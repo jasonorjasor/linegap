@@ -134,10 +134,10 @@ function gather({ picks, grades, closes }) {
 
 function summarize(data) {
   const { rows, regraded } = gather(data);
-  // Each rules version keeps its own record, newest first.
+  // Every pick first, then each rules version on its own, newest first.
   const picks = rows.filter(r => r.kind === 'pick');
   const older = [...new Set(picks.map(r => r.rules || FIRST_RULES))].filter(v => v !== RULES.version).sort().reverse();
-  const sets = [...[RULES.version, ...older].map(v => [`Picks, rules ${v}${v === RULES.version ? ' (current)' : ''}`, picks.filter(r => (r.rules || FIRST_RULES) === v)]), ['All line gaps (picks and the rest)', rows]];
+  const sets = [['All picks', picks], ...[RULES.version, ...older].map(v => [`Picks, rules ${v}${v === RULES.version ? ' (current)' : ''}`, picks.filter(r => (r.rules || FIRST_RULES) === v)]), ['All line gaps (picks and the rest)', rows]];
   return {
     rules: RULES, regraded, breakEvens: breakEvens(), first: rows[0]?.day || null, last: rows.at(-1)?.day || null,
     sets: sets.map(([name, members]) => ({ name, overall: count(members), closing: closingValue(members), splits: SPLITS.map(s => ({ name: s.name, groups: groupsOf(members, s) })) })),
