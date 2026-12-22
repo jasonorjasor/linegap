@@ -1,4 +1,6 @@
-# PP BOT repair plan
+# Repair plan
+
+LineGap was called PP BOT when this was written.
 
 Updated September 30, 2026. Work in the existing PP BOT checkout and preserve source history.
 

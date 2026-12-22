@@ -36,7 +36,7 @@ class PropLineError extends Error {
   }
 }
 
-const HEADERS = key => ({ Accept: 'application/json', 'Accept-Encoding': 'gzip', 'User-Agent': 'pp-bot/1.0', 'X-API-Key': key });
+const HEADERS = key => ({ Accept: 'application/json', 'Accept-Encoding': 'gzip', 'User-Agent': 'linegap/1.0', 'X-API-Key': key });
 
 async function ask(path, { key, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS } = {}) {
   if (!key) throw new PropLineError('PROPLINE_API_KEY is not set');

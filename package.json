@@ -1,7 +1,7 @@
 {
-  "name": "pp-bot",
+  "name": "linegap",
   "version": "1.0.0",
-  "description": "Discord bot for NBA player props: look up results against a line, collect prop boards, and grade past alerts.",
+  "description": "Discord bot that finds NBA player props where PrizePicks and sportsbooks disagree, posts them, and grades every pick.",
   "main": "src/js/index.js",
   "scripts": {
     "start": "node src/js/index.js",
@@ -44,13 +44,27 @@
     "test:commands": "python -m unittest discover -s tests -p test_player_report.py && node --test tests/prop_command.test.js",
     "test:picks": "python -m unittest discover -s tests -p test_grade_picks.py && python -m unittest discover -s tests -p test_pick_context.py && node --test tests/picks.test.js tests/pick_details.test.js tests/posts.test.js"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "discord-bot",
+    "nba",
+    "player-props",
+    "sports-analytics",
+    "prizepicks"
+  ],
+  "author": "jasonorjasor",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
     "discord.js": "^14.25.1",
     "dotenv": "^17.3.1",
     "node-fetch": "^2.7.0"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20.18.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jasonorjasor/linegap.git"
   }
 }

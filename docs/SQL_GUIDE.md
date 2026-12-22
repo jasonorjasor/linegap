@@ -1,4 +1,4 @@
-# How SQL works in PP BOT
+# How SQL works in LineGap
 
 SQL is the language we use to ask structured questions about the bot's history. SQLite is the database engine that runs those queries. Here it stores everything in one local file: `data/active/props_analytics.sqlite3`. It needs no separate database server or paid service.
 

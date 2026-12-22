@@ -33,7 +33,7 @@ const SEEN_FILE = path.join(ACTIVE_DATA_DIR, 'seenProps.json');
 const POSTED_ALERTS_FILE = path.join(ACTIVE_DATA_DIR, 'postedProps.jsonl');
 let TEAM_CONTEXT_CACHE_FILE = path.resolve(process.env.CONTEXT_CACHE_FILE || path.join(ACTIVE_DATA_DIR, 'teamContextCache.json'));
 // The bot says what it is. It sends no browser identity, cookie or device ID.
-const PRIZEPICKS_HEADERS = { Accept: 'application/json', 'User-Agent': 'pp-bot/1.0' };
+const PRIZEPICKS_HEADERS = { Accept: 'application/json', 'User-Agent': 'linegap/1.0' };
 const PRIZEPICKS_BACKOFF_MS = parsePositiveInteger(process.env.PRIZEPICKS_BACKOFF_MS, 300000);
 const prizePicksClient = createPrizePicksClient({ fetch, headers: () => PRIZEPICKS_HEADERS, backoffMs: PRIZEPICKS_BACKOFF_MS });
 
