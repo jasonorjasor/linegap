@@ -9,11 +9,12 @@ DROP TABLE IF EXISTS picks;
 DROP TABLE IF EXISTS grades;
 DROP TABLE IF EXISTS closes;
 
--- One row per saved line gap. kind: 'pick' (best), 'good', or 'tracked' (saved, never posted).
+-- One row per saved line gap. kind: 'pick' (best), 'good', 'tracked' (saved, never posted),
+-- or 'test' (a private test of another rule: never posted, and left out of /results).
 -- The columns after has_details are NULL when a detail was not known, or not saved yet.
 CREATE TABLE picks (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('pick', 'good', 'tracked')),
+  kind TEXT NOT NULL CHECK (kind IN ('pick', 'good', 'tracked', 'test')),
   rules TEXT NOT NULL,
   day TEXT NOT NULL,                 -- NBA game date (Eastern)
   tip TEXT NOT NULL,                 -- UTC

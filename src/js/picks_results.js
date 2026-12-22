@@ -117,11 +117,11 @@ function summarizeDb(db) {
     ['Best picks', "kind = 'pick'", []],
     ['Good picks', "kind = 'good'", []],
     ...[RULES.version, ...older].map(v => [`Best picks, rules ${v}${v === RULES.version ? ' (current)' : ''}`, "kind = 'pick' AND rules = ?", [v]]),
-    ['All line gaps before tip (best picks and the rest)', "kind <> 'good'", []],
+    ['All line gaps before tip (best picks and the rest)', "kind IN ('pick', 'tracked')", []],
   ];
-  const { first, last } = db.prepare('SELECT MIN(day) AS first, MAX(day) AS last FROM picks').get();
+  const { first, last } = db.prepare('SELECT MIN(day) AS first, MAX(day) AS last FROM picks WHERE kind <> \'test\'').get();
   return {
-    rules: RULES, regraded: db.prepare('SELECT COUNT(*) AS n FROM regraded_picks').get().n, breakEvens: breakEvens(), first, last,
+    rules: RULES, regraded: db.prepare('SELECT COUNT(*) AS n FROM regraded_picks WHERE pick_id NOT IN (SELECT id FROM picks WHERE kind = \'test\')').get().n, breakEvens: breakEvens(), first, last,
     sets: sets.map(([name, where, values]) => ({
       name,
       overall: counted(db.prepare(`SELECT ${COUNTS} FROM labels WHERE ${where}`).get(...values)),
