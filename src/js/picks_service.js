@@ -28,6 +28,7 @@ const files = {
   closes: path.join(DATA_DIR, 'closes.jsonl'),
   state: path.join(DATA_DIR, 'state.json'),
   context: path.join(DATA_DIR, 'context'),
+  lines: path.join(DATA_DIR, '..', 'lines'),
 };
 
 function readJsonl(file) {
@@ -120,7 +121,7 @@ function nextClose(state, time) {
 function createPicksService({
   key = process.env.PROPLINE_API_KEY, posts = null, log = console.log, now = () => Date.now(),
   fetchLinesImpl = fetchLines, fetchLineupsImpl = fetchLineups, fetchInjuriesImpl = fetchInjuries,
-  grade = runGrader, context = runContext,
+  grade = runGrader, context = runContext, lineArchive = null,
 } = {}) {
   let busy = false;
   const contexts = new Map();
@@ -185,14 +186,16 @@ function createPicksService({
     const decision = shouldPull(state, time);
     if (!decision.pull) return { skipped: decision.why };
     const saved = readJsonl(files.picks);
+    const archive = lineArchive?.begin(time);
     let lines;
     try {
-      lines = await fetchLinesImpl({ key, alsoAt: closingNumbers(state, saved) });
+      lines = await fetchLinesImpl({ key, alsoAt: closingNumbers(state, saved), onGame: archive?.add });
     } catch (error) {
       if (error.status === 429) Object.assign(state, { remaining: 0, remainingDay: utcDay(time) });
       log(`[picks] Lines failed: ${error.message}`);
       return { error: error.message };
     }
+    archive?.finish(); // The full response arrived
     Object.assign(state, { remaining: lines.remaining, remainingDay: utcDay(time), lastPull: new Date(time).toISOString() });
     const closed = close(lines.events, time, state, saved);
     if (!regular) {
