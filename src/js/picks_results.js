@@ -78,6 +78,7 @@ const SPLITS = Object.entries({
   'PrizePicks moved its line before tip': 'by_prizepicks_move',
   'Started the game': 'by_started',
   'Game went to overtime': 'by_overtime',
+  'Flagged as turned bad after posting': 'by_flagged',
 }).map(([name, column]) => ({ name, column }));
 
 // Voids from before reasons were saved count as "did not play".

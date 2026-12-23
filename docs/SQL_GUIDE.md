@@ -14,7 +14,7 @@ The bot saves picks, grades and closing looks in files it only ever adds to. Tho
 | `latest_grades` | View | The newest grade for each pick (`ROW_NUMBER`) |
 | `regraded_picks` | View | Picks whose result ever changed (`LAG`) |
 | `pick_results` | View | Each pick joined to its newest grade and closing look |
-| `pick_labels` | View | `pick_results` plus 21 labels, such as gap size and tip time |
+| `pick_labels` | View | `pick_results` plus 22 labels, such as gap size and tip time |
 
 `kind` is `pick` for best picks, `good` for good picks, `tracked` for line gaps that were saved but never posted, and `test` for the private test described in [PICKS.md](PICKS.md). The schema is in [`sql/picks_schema.sql`](../sql/picks_schema.sql).
 

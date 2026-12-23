@@ -46,6 +46,41 @@ function buildPicksEmbed(tier, picks, record, early) {
     .setFooter({ text: `${best ? 'Best' : 'Good'} picks so far: ${wins(record)}. ${DISCLAIMER}` });
 }
 
+/** One post for good picks that turned bad since they went out. The picks still count in the record. */
+function buildUpdateEmbed(updates) {
+  const lines = updates.map(({ record: pick, why, chance, booksLine, prizepicksLine }) => {
+    const unix = Math.floor(Date.parse(pick.tip) / 1000);
+    const now = [
+      typeof chance === 'number' ? `Books now give ${pick.side} ${percent(chance)} at ${pick.line} (was ${percent(pick.sideChance)}).` : '',
+      booksLine !== null && booksLine !== undefined && booksLine !== pick.booksLine ? `Books' line is now ${booksLine} (was ${pick.booksLine}).` : '',
+      prizepicksLine !== null && prizepicksLine !== undefined && prizepicksLine !== pick.line ? `PrizePicks is now at ${prizepicksLine}.` : '',
+    ].filter(Boolean).join(' ');
+    return `**${pick.player}** ${pick.stat} **${pick.side} ${pick.line}**\n${gameOf(pick)}, <t:${unix}:t> (<t:${unix}:R>)\n`
+      + (why === 'gone' ? '⚠️ PrizePicks and the books took this player\'s lines down. The player may be out, so check the injury report.' : `⚠️ The books no longer favor this pick. ${now}`);
+  });
+  return new EmbedBuilder()
+    .setColor(0xd29922)
+    .setTitle('Good picks update')
+    .setDescription(`If you haven't used these yet, skip them.\n\n${lines.join('\n\n')}`)
+    .setFooter({ text: `These picks still count in the record. ${DISCLAIMER}` });
+}
+
+const FLAGS = {
+  gone: '⚠️ **Update:** PrizePicks and the books took this player\'s lines down. The player may be out.',
+  turned: '⚠️ **Update:** the books no longer favor this pick.',
+};
+
+/** The same post with one pick crossed out and the reason under it. Everything else in the post stays as it was. */
+function markEmbed(embed, pick, why) {
+  const title = `**${pick.player}** ${pick.stat} **${pick.side} ${pick.line}**`;
+  const blocks = embed.description.split('\n\n').map(block => {
+    const first = block.split('\n')[0];
+    if ((first !== title && first !== `~~${title}~~`) || block.includes(FLAGS[why])) return block;
+    return `~~${title}~~${block.slice(first.length)}\n${FLAGS[why]}`;
+  });
+  return { ...embed, description: blocks.join('\n\n') };
+}
+
 function resultLine({ pick, grade }) {
   const result = grade?.result || 'open';
   const why = result === 'open' ? 'not graded yet' : result === 'void' ? `void, ${VOID_WHY[grade.reason] || VOID_WHY.did_not_play}` : String(grade.actual);
@@ -80,11 +115,21 @@ async function channelFor(client, kind, env = process.env) {
 function createPosts(client, env = process.env) {
   const send = async (kind, embed) => (await channelFor(client, kind, env)).send({ embeds: [embed], allowedMentions: { parse: [] } });
   return {
-    picks: async (tier, picks, record, early) => {
-      for (let i = 0; i < picks.length; i += PER_POST) await send(tier, buildPicksEmbed(tier, picks.slice(i, i + PER_POST), record, early));
+    // `onSent` gets each message as it goes out, so it can be edited later
+    picks: async (tier, picks, record, early, onSent = () => {}) => {
+      for (let i = 0; i < picks.length; i += PER_POST) {
+        const some = picks.slice(i, i + PER_POST);
+        const embed = buildPicksEmbed(tier, some, record, early);
+        const message = await send(tier, embed);
+        if (message?.id) onSent({ channel: message.channelId, message: message.id, picks: some.map(p => p.id), embed: embed.toJSON() });
+      }
+    },
+    edit: async ({ channel, message, embed }) => (await client.channels.fetch(channel)).messages.edit(message, { embeds: [embed], allowedMentions: { parse: [] } }),
+    updates: async updates => {
+      for (let i = 0; i < updates.length; i += PER_POST) await send('good', buildUpdateEmbed(updates.slice(i, i + PER_POST)));
     },
     recap: (day, tiers, totals) => send('recap', buildRecapEmbed(day, tiers, totals)),
   };
 }
 
-module.exports = { buildPicksEmbed, buildRecapEmbed, channelFor, createPosts };
+module.exports = { buildPicksEmbed, buildRecapEmbed, buildUpdateEmbed, channelFor, createPosts, markEmbed };

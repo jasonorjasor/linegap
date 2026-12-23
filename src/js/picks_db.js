@@ -37,6 +37,8 @@ const closeRow = c => ({
   books_line: c.booksLine, side_chance: c.sideChance, clv_chance: c.clv?.chance, clv_line: c.clv?.line,
 });
 
+const updateRow = u => ({ pick_id: u.id, why: u.why, flagged_at: u.at, side_chance: u.chance, books_line: u.booksLine, prizepicks_line: u.prizepicksLine });
+
 function insert(db, table, rows, or = '') {
   if (!rows.length) return;
   const columns = Object.keys(rows[0]);
@@ -45,13 +47,14 @@ function insert(db, table, rows, or = '') {
 }
 
 /** Replaces everything in the database in one transaction: a failure leaves the last good copy in place. */
-function load(db, { picks, grades, closes }) {
+function load(db, { picks, grades, closes, updates = [] }) {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec(fs.readFileSync(SCHEMA, 'utf8'));
     insert(db, 'picks', picks.map(pickRow));
     insert(db, 'grades', grades.map(gradeRow));
     insert(db, 'closes', closes.map(closeRow), 'OR REPLACE'); // The newest look counts
+    insert(db, 'updates', updates.map(updateRow));
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -71,7 +74,7 @@ const databaseFile = files => path.join(path.dirname(files.picks), 'picks.sqlite
 
 /** Rebuilds the database from the saved files and returns it open. Close it when done. */
 function build(files) {
-  const data = { picks: readJsonl(files.picks), grades: readJsonl(files.grades), closes: readJsonl(files.closes) };
+  const data = { picks: readJsonl(files.picks), grades: readJsonl(files.grades), closes: readJsonl(files.closes), updates: files.updates ? readJsonl(files.updates) : [] };
   const file = databaseFile(files);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const attempt = () => {
