@@ -20,7 +20,7 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -30,6 +30,7 @@ PACIFIC = ZoneInfo('America/Los_Angeles')
 KEEP = timedelta(days=14)
 NAME = re.compile(r'(\d{8})/\1T\d{6}Z\.jsonl\.gz')  # The only names ever read, written or cleared
 BATCH = 100
+WAIT = 150  # Seconds a second sync waits for the first
 
 SCHEMA = '''
 create table if not exists files(name text primary key, sha256 text not null, bytes integer not null, verified_at text not null, cleared_at text);
@@ -131,6 +132,20 @@ def connect(home):
     return db
 
 
+@contextmanager
+def one_at_a_time(home, wait=WAIT):
+    """Holds a lock while syncing, so two runs never write the same files. The system lets go of it if a run is stopped."""
+    home.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(home / 'sync.lock', timeout=wait, isolation_level=None)) as lock:
+        try:
+            lock.execute('begin exclusive')
+        except sqlite3.OperationalError as error:
+            if 'locked' not in str(error):
+                raise
+            raise Problem('another sync is still running') from None
+        yield
+
+
 def slots_of(game):
     """{(book, market, player, team, kind, number): prices} for one game.
 
@@ -228,7 +243,12 @@ def load_new(db, home, backup):
     return len(todo)
 
 
-def sync(server, home, backup, now=None, say=print):
+def sync(server, home, backup, now=None, say=print, wait=WAIT):
+    with one_at_a_time(home, wait):
+        return sync_now(server, home, backup, now, say)
+
+
+def sync_now(server, home, backup, now, say):
     now = now or datetime.now(timezone.utc)
     there = server.manifest()
     with closing(connect(home)) as db:

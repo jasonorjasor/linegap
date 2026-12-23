@@ -25,6 +25,7 @@ A 10-game check is about 0.3 MB.
 - Picks come first. Saving stops at 300 MB, or when the disk has less than 75 MB free. If saving fails, the log says so once and the picks carry on.
 - A file appears only when the whole response arrived.
 - Each download must match the server's SHA-256, open fully and be copied to a backup folder before it counts.
+- Only one download runs at a time. A second one waits for it.
 - The server's copy is cleared only 14 days after that, and only while both copies still match it. Set `LINES_BACKUP` to another drive to be covered if this one fails.
 - Downloads use SSH with their own key. Nothing is on a public address, and PropLine's data never goes in this repository.
 

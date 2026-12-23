@@ -147,6 +147,13 @@ class LineHistory(unittest.TestCase):
         self.assertEqual(self.sync(server)['loaded'], 2)
         self.assertEqual(self.at('16:00'), before)
 
+    def test_a_second_sync_waits_for_the_first(self):
+        server = FakeServer(check('15:05'))
+        with lines.one_at_a_time(self.home):
+            with self.assertRaisesRegex(lines.Problem, 'still running'):
+                lines.sync(server, self.home, self.backup, now=DAY, say=print, wait=0.1)
+        self.assertEqual(self.sync(server)['new'], 1)
+
     def test_only_expected_names_are_used(self):
         server = lines.Server('id@host', Path('k'), Path('h'), '/data/lines')
         good = 'a' * 64 + '  ./20261223/20261223T150500Z.jsonl.gz\n'
