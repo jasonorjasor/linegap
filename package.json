@@ -21,7 +21,7 @@
     "projection:report": "python src/py/projection_report.py",
     "projection:confrontation": "python src/py/projection_confrontation_report.py",
     "analytics:sql": "python src/py/props_sql.py",
-    "smoke": "node --check src/js/index.js && node --check src/js/collection.js && node --check src/js/stat_markets.js && node --check src/js/prizepicks_feed.js && node --check src/js/check_feed.js && node --check src/js/check_odds_api.js && node --check src/js/bot.js && node --check src/js/register_commands.js && node --check src/js/picks_service.js && node --check src/js/picks_cli.js && node --check src/js/picks_results.js && node --check src/js/picks_db.js && node --check src/js/pick_details.js && node --check src/js/line_archive.js && node --check src/js/results_command.js",
+    "smoke": "node --check src/js/index.js && node --check src/js/collection.js && node --check src/js/stat_markets.js && node --check src/js/prizepicks_feed.js && node --check src/js/check_feed.js && node --check src/js/check_odds_api.js && node --check src/js/bot.js && node --check src/js/register_commands.js && node --check src/js/picks_service.js && node --check src/js/pick_updates.js && node --check src/js/picks_cli.js && node --check src/js/picks_results.js && node --check src/js/picks_db.js && node --check src/js/pick_details.js && node --check src/js/line_archive.js && node --check src/js/results_command.js",
     "smoke:grade": "node --check src/js/grade_props.js",
     "smoke:recap": "node --check src/js/post_recap.js",
     "smoke:archive": "node --check src/js/archive_props.js",
@@ -44,7 +44,7 @@
     "test:markets": "python -m unittest discover -s tests -p test_stat_markets.py",
     "test:archive": "python -m unittest discover -s tests -p test_archive.py",
     "test:commands": "python -m unittest discover -s tests -p test_player_report.py && python -m unittest discover -s tests -p test_matchup.py && node --test tests/prop_command.test.js",
-    "test:picks": "python -m unittest discover -s tests -p test_grade_picks.py && python -m unittest discover -s tests -p test_pick_context.py && node --test tests/picks.test.js tests/pick_details.test.js tests/tip_looks.test.js tests/posts.test.js tests/picks_db.test.js",
+    "test:picks": "python -m unittest discover -s tests -p test_grade_picks.py && python -m unittest discover -s tests -p test_pick_context.py && node --test tests/picks.test.js tests/pick_details.test.js tests/tip_looks.test.js tests/posts.test.js tests/pick_updates.test.js tests/picks_db.test.js",
     "test:lines": "node --test tests/line_archive.test.js && python -m unittest discover -s tests -p test_line_history.py"
   },
   "keywords": [

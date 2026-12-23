@@ -66,8 +66,8 @@ flowchart TD
 - **Careful with a shared API allowance.** A typical game day takes about 45 of 1,000 requests. It pulls only in game hours, stops early on days with no games left, and leaves a reserve for other tools.
 - **Safe to interrupt.** Picks are saved before they are posted, and grades are only ever added, never overwritten. A crash, restart or failed post does not lose a pick.
 - **Grading that handles the odd cases.** Players who never play, leave in the first half, or have a game postponed are voids, not losses. Unfinished games and missing data wait for the next run.
-- **SQL analytics on top of an append-only log.** The saved files are the permanent record, and a SQLite database is built from them. Views use window functions to find the newest grade and any regrade, and label each pick 21 ways for `/results`. A test proves a damaged database rebuilds itself without losing a pick.
-- **291 automated tests** across Node and Python, run offline on every push.
+- **SQL analytics on top of an append-only log.** The saved files are the permanent record, and a SQLite database is built from them. Views use window functions to find the newest grade and any regrade, and label each pick 22 ways for `/results`. A test proves a damaged database rebuilds itself without losing a pick.
+- **296 automated tests** across Node and Python, run offline on every push.
 
 ## What the data says so far
 

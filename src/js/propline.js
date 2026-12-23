@@ -296,6 +296,11 @@ function lookAt(events, { eventId, playerId, stat, line }, now = Date.now()) {
   };
 }
 
+/** The players in a game with any line up now, at PrizePicks or at a book that sets its own. */
+function playersListed(event) {
+  return new Set([...readSlots(event)].filter(([, here]) => here.prizepicks.size || here.mains.size).map(([id]) => id.split('|')[0].replace(/^nba:/, '')));
+}
+
 /** The main point spread (home team's number) and game total, as the middle of the rule's books that post them. */
 function readGame(event) {
   const spreads = [];
@@ -321,5 +326,5 @@ function readGame(event) {
 
 module.exports = {
   BOOKS, COPY_OF, GAME_MARKETS, MARKETS, MARKET_OF, PropLineError, REQUESTED, SAVED_BOOKS,
-  compactEvent, fetchInjuries, fetchLineups, fetchLines, listItems, lookAt, readGame, readLines, readSlots,
+  compactEvent, fetchInjuries, fetchLineups, fetchLines, listItems, lookAt, playersListed, readGame, readLines, readSlots,
 };

@@ -8,6 +8,8 @@ const { spawn } = require('child_process');
 const { MARKET_OF, fetchInjuries, fetchLineups, fetchLines, lookAt, readGame, readLines } = require('./propline');
 const { gameDay, goodPicks, lockGames, tally } = require('./picks');
 const { describe } = require('./pick_details');
+const { findUpdates } = require('./pick_updates');
+const { markEmbed } = require('./posts');
 
 const BASE_DIR = path.resolve(__dirname, '..', '..');
 const DATA_DIR = path.resolve(BASE_DIR, process.env.DATA_DIR || 'data/active', 'picks');
@@ -29,6 +31,8 @@ const files = {
   picks: path.join(DATA_DIR, 'picks.jsonl'),
   grades: path.join(DATA_DIR, 'grades.jsonl'),
   closes: path.join(DATA_DIR, 'closes.jsonl'),
+  updates: path.join(DATA_DIR, 'updates.jsonl'),
+  messages: path.join(DATA_DIR, 'messages.jsonl'), // The good-pick posts, so they can be edited. The newest line for a message counts
   state: path.join(DATA_DIR, 'state.json'),
   context: path.join(DATA_DIR, 'context'),
   lines: path.join(DATA_DIR, '..', 'lines'),
@@ -211,6 +215,37 @@ function createPicksService({
     return closes.length;
   }
 
+  /** Posts an update for good picks that turned bad. Any check can find one; none makes a request for it. A failed post is tried again at the next check. */
+  async function updateGood(events, time, saved) {
+    try {
+      const updates = findUpdates(saved, events, time, readJsonl(files.updates));
+      if (!updates.length) return;
+      if (posts) await posts.updates(updates);
+      appendJsonl(files.updates, updates.map(({ record, ...rest }) => ({ id: record.id, at: new Date(time).toISOString(), ...rest })));
+      log(`[picks] ${updates.length} good picks turned bad: ${updates.map(u => `${u.record.player} (${u.why})`).join(', ')}.`);
+    } catch (error) {
+      log(`[picks] Good pick updates failed, will try again: ${error.message}`);
+    }
+  }
+
+  /** Crosses out flagged picks in the posts they first went out in. An edit that fails is tried again at the next check. */
+  async function markPosts(time, saved) {
+    if (!posts) return;
+    try {
+      const open = new Map(saved.filter(r => r.kind === 'good' && Date.parse(r.tip) > time).map(r => [r.id, r]));
+      const flags = readJsonl(files.updates).filter(u => open.has(u.id));
+      if (!flags.length) return;
+      for (const post of new Map(readJsonl(files.messages).map(m => [m.message, m])).values()) {
+        const embed = flags.filter(u => post.picks.includes(u.id)).reduce((e, u) => markEmbed(e, open.get(u.id), u.why), post.embed);
+        if (embed.description === post.embed.description) continue;
+        await posts.edit({ ...post, embed });
+        appendJsonl(files.messages, [{ ...post, embed }]);
+      }
+    } catch (error) {
+      log(`[picks] Marking a post failed, will try again: ${error.message}`);
+    }
+  }
+
   /** Extra numbers to keep on the books' alternate ladders, so the closing look can price the pick's own line. */
   function closingNumbers(state, saved) {
     const numbers = new Map();
@@ -241,6 +276,8 @@ function createPicksService({
     // Only while lines are being saved: without that, an extra look would be a wasted request
     state.tips = !lineArchive ? [] : [...new Set(lines.events.filter(event => !event.live).map(event => Date.parse(event.commence_time)))]
       .filter(tip => tip > time && tip - time < 36 * 3600000).sort((a, b) => a - b).map(tip => new Date(tip).toISOString());
+    await updateGood(lines.events, time, saved);
+    await markPosts(time, saved);
     // A look made only for another tip time leaves a locked game's closing look to its own time
     const closingDue = !tipLook || Object.values(state.pending || {}).some(p => Date.parse(p.closeAt) <= time + 1000);
     const closed = closingDue ? close(lines.events, time, state, saved) : 0;
@@ -305,7 +342,7 @@ function createPicksService({
       for (const [tier, kind, chosen] of [['best', 'pick', picks], ['good', 'good', good]]) {
         if (!chosen.length) continue;
         try {
-          await posts.picks(tier, chosen, tally(saved.filter(r => r.kind === kind), grades), early);
+          await posts.picks(tier, chosen, tally(saved.filter(r => r.kind === kind), grades), early, sent => { if (kind === 'good') appendJsonl(files.messages, [sent]); });
         } catch (error) {
           log(`[picks] Posting failed. The ${tier} picks are still saved: ${error.message}`);
         }

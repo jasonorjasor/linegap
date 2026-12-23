@@ -7,6 +7,13 @@ Every 30 minutes on game days the bot gets that day's lines from [PropLine](http
 - **Best picks** (`prizepick-best-picks`) are locked right before each game, at the last check. They follow the rules below.
 - **Good picks** (`prizepick-good-picks`) go out through the day, as soon as a line in one of that day's later games meets rules 1 and 2 and the books give that side at least 53%. There is no daily limit. A good pick can come back as a best pick before tip.
 
+Every later check looks at the posted good picks again. If one turns bad before tip, the bot crosses it out in its original post and sends one short update to the same channel. This uses no extra requests. A pick is flagged when:
+
+- **It turned:** the books' own line crossed to the other side of the pick's line, or it sits on that line and the books give our side less than 50%.
+- **Its lines are gone:** PrizePicks and the books took down every line for that player while other players in the game still have theirs. The player may be out.
+
+Flagged picks are still graded at the line they were first posted at and still count in the record. Dropping them would make the record look better than what people could have played. The results page shows them as their own group.
+
 The rules for best picks:
 
 1. Two or more sportsbooks set their own line away from PrizePicks. Take the books' side.

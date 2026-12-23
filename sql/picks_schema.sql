@@ -8,6 +8,7 @@ DROP VIEW IF EXISTS regraded_picks;
 DROP TABLE IF EXISTS picks;
 DROP TABLE IF EXISTS grades;
 DROP TABLE IF EXISTS closes;
+DROP TABLE IF EXISTS updates;
 
 -- One row per saved line gap. kind: 'pick' (best), 'good', 'tracked' (saved, never posted),
 -- or 'test' (a private test of another rule: never posted, and left out of /results).
@@ -78,6 +79,16 @@ CREATE TABLE closes (
   clv_line REAL
 );
 
+-- Good picks that turned bad after they were posted: 'turned' (the books stopped favoring them) or 'gone' (every line taken down).
+CREATE TABLE updates (
+  pick_id TEXT NOT NULL,
+  why TEXT NOT NULL CHECK (why IN ('turned', 'gone')),
+  flagged_at TEXT NOT NULL,
+  side_chance REAL,
+  books_line REAL,
+  prizepicks_line REAL
+);
+
 CREATE VIEW latest_grades AS
 SELECT pick_id, result, void_reason, actual, minutes, started, overtime, version, graded_at
 FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY pick_id ORDER BY seq DESC) AS newest FROM grades)
@@ -130,5 +141,7 @@ SELECT r.*,
     WHEN clv_chance < -0.005 THEN 'moved away' ELSE 'about the same' END AS by_closing_value,
   CASE WHEN NOT has_close THEN 'no closing look' WHEN prizepicks_moved IS NULL THEN 'unknown' WHEN prizepicks_moved THEN 'yes' ELSE 'no' END AS by_prizepicks_move,
   CASE WHEN result = 'open' THEN 'not graded yet' WHEN started IS NULL THEN 'unknown' WHEN started THEN 'yes' ELSE 'no' END AS by_started,
-  CASE WHEN result = 'open' THEN 'not graded yet' WHEN overtime IS NULL THEN 'unknown' WHEN overtime THEN 'yes' ELSE 'no' END AS by_overtime
+  CASE WHEN result = 'open' THEN 'not graded yet' WHEN overtime IS NULL THEN 'unknown' WHEN overtime THEN 'yes' ELSE 'no' END AS by_overtime,
+  CASE WHEN kind <> 'good' THEN 'good picks only' WHEN day < '2026-12-23' THEN 'before updates started'
+    WHEN EXISTS (SELECT 1 FROM updates u WHERE u.pick_id = r.id) THEN 'flagged' ELSE 'not flagged' END AS by_flagged
 FROM pick_results r;
