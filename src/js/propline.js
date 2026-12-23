@@ -126,17 +126,34 @@ function compactEvent(event, alsoAt = new Map()) {
   return { ...only(event, KEEP_EVENT), bookmakers };
 }
 
-/** Every upcoming game's lines in one request. `alsoAt` keeps alternate lines at extra numbers: Map of `nba:id|market` to a Set of numbers. */
-async function fetchLines({ key, fetchImpl, timeoutMs, alsoAt } = {}) {
+/** The game as it is saved for later: the compact game, but with every PrizePicks line, and the extra numbers that were kept. */
+function archiveEvent(event, compact, alsoAt = new Map()) {
+  const all = (event.bookmakers || []).filter(book => book.key === 'prizepicks').map(book => ({
+    key: book.key,
+    markets: (book.markets || []).filter(market => MARKETS[market.key] && market.outcomes?.length)
+      .map(market => ({ ...only(market, KEEP_MARKET), outcomes: market.outcomes.map(o => only(o, [...KEEP_OUTCOME, 'payout_multiplier'])) })),
+  }));
+  const extra = Object.fromEntries([...alsoAt].map(([id, points]) => [id, [...points]]));
+  return { ...compact, extra_numbers: extra, bookmakers: [...all, ...compact.bookmakers.filter(book => book.key !== 'prizepicks')] };
+}
+
+/** Every upcoming game's lines in one request. `alsoAt` keeps alternate lines at extra numbers: Map of `nba:id|market` to a Set of numbers.
+ * `onGame` gets each game as it is saved for later; an error there never reaches the picks. */
+async function fetchLines({ key, fetchImpl, timeoutMs, alsoAt, onGame } = {}) {
+  const read = event => {
+    const compact = compactEvent(event, alsoAt);
+    if (onGame) try { onGame(archiveEvent(event, compact, alsoAt)); } catch { /* The picks matter more */ }
+    return compact;
+  };
   const query = new URLSearchParams({ markets: [...Object.keys(MARKETS), ...GAME_MARKETS].join(','), bookmakers: REQUESTED.join(',') });
   const { response, remaining } = await ask(`odds?${query}`, { key, fetchImpl, timeoutMs });
   let events = [];
   if (response.body && typeof response.body[Symbol.asyncIterator] === 'function') {
-    for await (const event of listItems(response.body)) events.push(compactEvent(event, alsoAt));
+    for await (const event of listItems(response.body)) events.push(read(event));
   } else {
     const all = await response.json();
     if (!Array.isArray(all)) throw new PropLineError('PropLine sent something other than a list of games');
-    events = all.map(event => compactEvent(event, alsoAt));
+    events = all.map(read);
   }
   return { events, remaining };
 }
@@ -303,6 +320,6 @@ function readGame(event) {
 }
 
 module.exports = {
-  BOOKS, COPY_OF, MARKETS, MARKET_OF, PropLineError, REQUESTED, SAVED_BOOKS,
+  BOOKS, COPY_OF, GAME_MARKETS, MARKETS, MARKET_OF, PropLineError, REQUESTED, SAVED_BOOKS,
   compactEvent, fetchInjuries, fetchLineups, fetchLines, listItems, lookAt, readGame, readLines, readSlots,
 };

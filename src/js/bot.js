@@ -4,6 +4,7 @@ const { Client, Events, GatewayIntentBits } = require('discord.js');
 const { getReport, listPlayers, refreshMatchups } = require('./player_report');
 const { createPropCommand } = require('./prop_command');
 const { createPosts } = require('./posts');
+const { createLineArchive } = require('./line_archive');
 const { createPicksService, files } = require('./picks_service');
 const { createResultsCommand } = require('./results_command');
 
@@ -41,7 +42,10 @@ async function main() {
     if (!process.env.PROPLINE_API_KEY) { console.log('[picks] Off: PROPLINE_API_KEY is not set.'); return; }
     // Posting stays off unless POST_PICKS=true. Picks are still locked and graded, so the record builds either way.
     const posts = process.env.POST_PICKS === 'true' ? createPosts(client) : null;
-    createPicksService({ posts }).start();
+    // Line history is off unless SAVE_LINES=true. It uses the same responses and can never stop a pick.
+    const lineArchive = process.env.SAVE_LINES === 'true' ? createLineArchive({ folder: files.lines }) : null;
+    if (lineArchive) console.log('[lines] Saving each check for later.');
+    createPicksService({ posts, lineArchive }).start();
   });
   client.on(Events.Error, error => console.error('[bot] Discord error:', error.message));
   client.on(Events.InteractionCreate, async interaction => {
