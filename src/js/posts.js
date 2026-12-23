@@ -16,6 +16,7 @@ const PER_POST = 10; // Discord limits a post's length, so a long list is split
 
 const percent = value => `${Math.round(value * 100)}%`;
 const wins = record => `${record.win}-${record.loss}`;
+const rate = ({ win, loss }) => (win + loss ? ` (${((win / (win + loss)) * 100).toFixed(1)}%)` : '');
 
 function gameOf(pick) {
   const { team, opponent, side } = pick.details?.game || {};
@@ -51,15 +52,19 @@ function resultLine({ pick, grade }) {
   return `${MARKS[result]} **${pick.player}** ${pick.stat} ${pick.side} ${pick.line} (${why})`;
 }
 
-/** `tiers` is [{ name, rows: [{ pick, grade }], day: tally, all: tally }]. Tiers without a pick that day are left out. */
-function buildRecapEmbed(day, tiers) {
+/**
+ * `tiers` is [{ name, rows: [{ pick, grade }], day: tally }]. Tiers without a pick that day are left out.
+ * `totals` is [{ name, posted, all: tally }], the record since the first pick.
+ */
+function buildRecapEmbed(day, tiers, totals) {
   const extras = t => [t.push && `${t.push} push`, t.void && `${t.void} void`].filter(Boolean).map(x => `, ${x}`).join('');
   const date = new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
   return new EmbedBuilder()
     .setColor(0x8957e5)
     .setTitle(`Recap: ${date}`)
     .setDescription(tiers.filter(t => t.rows.length).map(t => `**${t.name}: ${wins(t.day)}**${extras(t.day)}\n${t.rows.map(resultLine).join('\n')}`).join('\n\n').slice(0, 4000))
-    .setFooter({ text: `All time: ${tiers.map(t => `${t.name.toLowerCase()} ${wins(t.all)}`).join(', ')}. Pushes and voids don't count. ${DISCLAIMER}` });
+    .addFields({ name: 'All time', value: totals.map(t => `${t.name}: **${wins(t.all)}**${rate(t.all)}, ${t.posted} posted`).join('\n') })
+    .setFooter({ text: `Pushes and voids don't count in the win rate. ${DISCLAIMER}` });
 }
 
 async function channelFor(client, kind, env = process.env) {
@@ -78,7 +83,7 @@ function createPosts(client, env = process.env) {
     picks: async (tier, picks, record, early) => {
       for (let i = 0; i < picks.length; i += PER_POST) await send(tier, buildPicksEmbed(tier, picks.slice(i, i + PER_POST), record, early));
     },
-    recap: (day, tiers) => send('recap', buildRecapEmbed(day, tiers)),
+    recap: (day, tiers, totals) => send('recap', buildRecapEmbed(day, tiers, totals)),
   };
 }
 

@@ -42,7 +42,7 @@ test('a day: one early post with no extra requests, the best pick before tip, th
     grade: async due => due.map(d => ({ id: d.id, result: 'win', actual: 12, version: 2 })),
     posts: {
       picks: async (tier, picks, record, early) => { sent.push([tier, picks.length, early.size]); buildPicksEmbed(tier, picks, record, early); },
-      recap: async (day, tiers) => { if (recapFails) { recapFails = false; throw new Error('Discord is down'); } sent.push(['recap', day, tiers.map(t => t.day.win)]); },
+      recap: async (day, tiers, totals) => { if (recapFails) { recapFails = false; throw new Error('Discord is down'); } sent.push(['recap', day, tiers.map(t => t.day.win), totals.map(t => [t.posted, t.all.win])]); },
     },
   });
   await service.tick();
@@ -62,7 +62,7 @@ test('a day: one early post with no extra requests, the best pick before tip, th
   time += 30 * 60000;
   await service.tick();
   await service.tick();
-  assert.deepEqual(sent.slice(2), [['recap', '2026-12-22', [1, 1]]]);
+  assert.deepEqual(sent.slice(2), [['recap', '2026-12-22', [1, 1], [[1, 1], [1, 1], [1, 1]]]]);
   assert.deepEqual(readJsonl(files.picks).map(r => r.kind), ['good', 'pick']);
 });
 
@@ -70,7 +70,7 @@ test('an ungraded pick holds the recap only until the next morning', async () =>
   fs.rmSync(files.state, { force: true });
   fs.rmSync(files.grades, { force: true });
   const recaps = [];
-  const service = createPicksService({ key: 'k', log: () => {}, posts: { recap: async (day, tiers) => { recaps.push(buildRecapEmbed(day, tiers).toJSON()); } } });
+  const service = createPicksService({ key: 'k', log: () => {}, posts: { recap: async (day, tiers, totals) => { recaps.push(buildRecapEmbed(day, tiers, totals).toJSON()); } } });
   await service.recapDue(Date.parse('2026-12-23T09:00:00Z'), {});
   assert.equal(recaps.length, 0);
   await service.recapDue(Date.parse('2026-12-23T17:05:00Z'), {});
@@ -93,7 +93,9 @@ test('posts read clearly, and each goes to its own channel when that channel exi
   assert.match(best.description, /Posted earlier in good picks: Points More 9.5/);
   assert.match(best.footer.text, /Best picks so far: 2-0/);
   const tally = { win: 0, loss: 0, push: 0, void: 1 };
-  const recap = buildRecapEmbed('2026-12-22', [{ name: 'Best picks', rows: [{ pick, grade: { result: 'void', reason: 'left_first_half', actual: 4 } }], day: tally, all: tally }]).toJSON();
+  const recap = buildRecapEmbed('2026-12-22', [{ name: 'Best picks', rows: [{ pick, grade: { result: 'void', reason: 'left_first_half', actual: 4 } }], day: tally }],
+    [{ name: 'Best picks', posted: 9, all: { ...tally, win: 5, loss: 2 } }, { name: 'Good picks', posted: 1, all: { ...tally, win: 0, loss: 0 } }]).toJSON();
+  assert.equal(recap.fields[0].value, 'Best picks: **5-2** (71.4%), 9 posted\nGood picks: **0-0**, 1 posted');
   assert.match(recap.title, /Tuesday, December 22/);
   assert.match(recap.description, /void, left in the first half/);
 

@@ -69,6 +69,15 @@ test('typed queries can read but never write', () => {
   assert.equal(query(files, 'SELECT COUNT(*) AS n FROM picks')[0].n, 3);
 });
 
+test('totals count every posted pick, and the same bet posted twice only once together', () => {
+  const same = { player: 'Same Player' };
+  const { totals } = summarize({
+    picks: [pick('a', same), pick('b', { ...same, kind: 'good' }), pick('c', { ...same, kind: 'good', line: 9.5 }), pick('d'), pick('e', { kind: 'tracked' }), pick('f', { kind: 'test' })],
+    grades: [{ id: 'a', result: 'win' }, { id: 'b', result: 'win' }, { id: 'c', result: 'loss' }, { id: 'e', result: 'win' }, { id: 'f', result: 'win' }], closes: [],
+  });
+  assert.deepEqual(totals.map(t => [t.name, t.posted, t.win, t.loss, t.open, t.rate]), [['Best picks', 2, 1, 0, 1, 1], ['Good picks', 2, 1, 1, 0, 0.5], ['Both together', 3, 1, 1, 1, 0.5]]);
+});
+
 test('the results page comes from the database, also before any pick exists', () => {
   const { files } = folder();
   const { summary, file } = writeResults(files);
