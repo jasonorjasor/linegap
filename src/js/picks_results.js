@@ -108,6 +108,21 @@ function closingValue(db, where, values) {
   return { looks: c.looks, mean: c.mean, error: Math.sqrt(variance / c.looks), toward: c.toward, away: c.away };
 }
 
+// Posted picks. The same bet posted in both tiers counts once in the combined total.
+const TOTALS = [
+  ['Best picks', "kind = 'pick'"],
+  ['Good picks', "kind = 'good'"],
+  ['Both together', `kind = 'pick' OR (kind = 'good' AND NOT EXISTS (SELECT 1 FROM labels b WHERE b.kind = 'pick' AND b.day = labels.day
+    AND b.player IS labels.player AND b.stat IS labels.stat AND b.side = labels.side AND b.line = labels.line))`],
+];
+
+function totalsOf(db) {
+  return TOTALS.map(([name, where]) => {
+    const c = counted(db.prepare(`SELECT ${COUNTS} FROM labels WHERE ${where}`).get());
+    return { name, posted: c.decided + c.push + c.void + c.open, ...c };
+  });
+}
+
 /** The whole record from an open database. */
 function summarizeDb(db) {
   db.exec('DROP TABLE IF EXISTS temp.labels; CREATE TEMP TABLE labels AS SELECT * FROM pick_labels'); // Worked out once, read many times
@@ -122,6 +137,7 @@ function summarizeDb(db) {
   const { first, last } = db.prepare('SELECT MIN(day) AS first, MAX(day) AS last FROM picks WHERE kind <> \'test\'').get();
   return {
     rules: RULES, regraded: db.prepare('SELECT COUNT(*) AS n FROM regraded_picks WHERE pick_id NOT IN (SELECT id FROM picks WHERE kind = \'test\')').get().n, breakEvens: breakEvens(), first, last,
+    totals: totalsOf(db),
     sets: sets.map(([name, where, values]) => ({
       name,
       overall: counted(db.prepare(`SELECT ${COUNTS} FROM labels WHERE ${where}`).get(...values)),
@@ -154,7 +170,8 @@ function verdict(overall, evens) {
 }
 
 function text(summary) {
-  const out = [`Rules ${summary.rules.version}. Experimental, not betting advice.`];
+  const out = [`Rules ${summary.rules.version}. Experimental, not betting advice.`, '\nTotals:'];
+  for (const t of summary.totals) out.push(`  ${t.name}: ${t.posted} posted, ${t.win}-${t.loss}${t.rate === null ? '' : ` (${pct(t.rate)})`}`);
   for (const set of summary.sets.filter(s => !s.name.includes(', rules '))) { // Those are on the page
     const o = set.overall;
     out.push(`\n${set.name}: ${o.win}-${o.loss}${o.rate === null ? '' : ` (${pct(o.rate)})`}, ${o.push} pushes, ${voidText(o)}, ${o.open} not graded yet.`);
@@ -172,6 +189,7 @@ const escape = value => String(value).replace(/[&<>"]/g, c => ({ '&': '&amp;', '
 function html(summary) {
   const row = g => `<tr${g.enough ? '' : ' class="few"'}><td>${escape(g.name)}</td><td>${g.decided}</td><td>${g.win}-${g.loss}</td><td>${pct(g.rate)}</td><td>${rangeText(g.range)}</td><td>${g.push}</td><td>${g.void}</td><td>${g.open}</td><td>${g.decided ? (g.enough ? '' : 'Too few to mean anything') : 'None decided yet'}</td></tr>`;
   const head = '<tr><th>Group</th><th>Decided</th><th>W-L</th><th>Win rate</th><th>95% range</th><th>Pushes</th><th title="Did not play, left in the first half, or game not played">Void</th><th title="Not graded yet">Open</th><th></th></tr>';
+  const totals = summary.totals.map(t => `<tr><td>${escape(t.name)}</td><td>${t.posted}</td><td>${t.win}-${t.loss}</td><td><b>${pct(t.rate)}</b></td><td>${t.push}</td><td>${t.void}</td><td>${t.open}</td></tr>`).join('');
   const sets = summary.sets.map(set => {
     const c = set.closing;
     return `<section><h2>${escape(set.name)}</h2>
@@ -188,12 +206,16 @@ ${set.splits.map(s => `<h3>${escape(s.name)}</h3><table>${head}${s.groups.map(ro
 <style>
 body{font:15px/1.45 system-ui,sans-serif;max-width:980px;margin:24px auto;padding:0 16px;color:#1b1f24;background:#fff}
 h1{font-size:22px;margin:0 0 4px} h2{font-size:19px;margin:32px 0 6px;border-top:1px solid #d0d7de;padding-top:16px} h3{font-size:15px;margin:18px 0 4px}
+.totals{font-size:17px} .totals th:nth-child(n),.totals td:nth-child(n){width:auto} .totals tr:last-child td{font-weight:600}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-variant-numeric:tabular-nums} th:first-child,td:first-child{width:20%} th:nth-child(5),td:nth-child(5){width:13%} th:last-child,td:last-child{width:21%} td,th{white-space:nowrap;overflow:hidden;text-overflow:ellipsis} th,td{text-align:left;padding:4px 8px;border-bottom:1px solid #eaeef2} th{font-weight:600;color:#57606a;font-size:13px}
 tr.few td{color:#6e7781} .note{color:#57606a} .big{font-size:28px;font-weight:600;margin:4px 0} .big span{font-size:18px;color:#57606a}
 @media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3} th,.note,.big span{color:#9198a1} tr.few td{color:#7d8590} td,th{border-color:#30363d} h2{border-color:#30363d}}
 </style></head><body>
 <h1>LineGap pick record</h1>
 <p class="note">Current rules version ${escape(summary.rules.version)}, at most ${summary.rules.maxPerDay} picks a day.${summary.first ? ` Games from ${escape(summary.first)}${summary.last !== summary.first ? ` to ${escape(summary.last)}` : ''}.` : ''} Experimental, not betting advice. Pushes and voids are shown apart and never count as losses. A pick is void when the player did not play, when the game was not played, or when a losing More pick's player left in the first half and did not return. The last one is our reading of PrizePicks' reboot rule from the box score; PrizePicks makes its own call. Open means not graded yet. Groups under ${ENOUGH} decided picks are greyed out: they are too small to mean anything.</p>
+<h3>Totals</h3>
+<table class="totals"><tr><th>Picks</th><th>Posted</th><th>W-L</th><th>Win rate</th><th>Pushes</th><th>Void</th><th>Open</th></tr>${totals}</table>
+<p class="note">Win rate is wins out of wins and losses. A pick posted as both good and best at the same line counts once in "Both together".</p>
 <h3>Break-even win rate per pick</h3>
 <table><tr><th>Entry</th><th>Break-even</th></tr>${summary.breakEvens.map(b => `<tr><td>${escape(b.entry)}</td><td>${pct(b.rate)}</td></tr>`).join('')}</table>
 <p class="note">From ${escape(PAYOUTS.source)}. Assumes picks win or lose independently; PrizePicks pays less on some lineups, such as several players from the same game.${summary.regraded ? ` ${summary.regraded} picks were regraded; every grade line is kept.` : ''}</p>

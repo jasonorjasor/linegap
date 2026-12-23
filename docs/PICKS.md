@@ -46,4 +46,4 @@ npm run picks:results   # The results page: the record split by each saved detai
 
 In Discord, `/results` shows the record and attaches the same page. Only the person who asks sees it. Groups with under 100 decided picks are marked as too small to mean anything, and the page never calls the picks profitable until the whole 95% range is above break-even.
 
-Each night, once every pick is graded, a recap lists each pick's result and both records. It goes to `prizepicks-results` or `pick-results`. If a channel does not exist, its posts go to `CHANNEL_ID`.
+Each night, once every pick is graded, a recap lists each pick's result and the all-time totals and win rates for best picks, good picks and both together. It goes to `prizepicks-results` or `pick-results`. If a channel does not exist, its posts go to `CHANNEL_ID`.

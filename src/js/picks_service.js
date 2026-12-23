@@ -349,10 +349,16 @@ function createPicksService({
       if (!over || !(late || rows.every(r => grades.has(r.id)))) continue;
       const tiers = [['Best picks', 'pick'], ['Good picks', 'good']].map(([name, kind]) => {
         const chosen = rows.filter(r => r.kind === kind);
-        return { name, rows: chosen.map(pick => ({ pick, grade: grades.get(pick.id) || null })), day: tally(chosen, grades), all: tally(mine.filter(r => r.kind === kind), grades) };
+        return { name, rows: chosen.map(pick => ({ pick, grade: grades.get(pick.id) || null })), day: tally(chosen, grades) };
       });
+      const best = mine.filter(r => r.kind === 'pick');
+      const good = mine.filter(r => r.kind === 'good');
+      const bet = r => [r.day, r.player, r.stat, r.side, r.line].join('|');
+      const bestBets = new Set(best.map(bet));
+      const totals = [['Best picks', best], ['Good picks', good], ['Both together', [...best, ...good.filter(r => !bestBets.has(bet(r)))]]] // The same bet counts once
+        .map(([name, list]) => ({ name, posted: list.length, all: tally(list, grades) }));
       try {
-        await posts.recap(day, tiers);
+        await posts.recap(day, tiers, totals);
         state.lastRecap = day;
         log(`[picks] Recap posted for ${day}.`);
       } catch (error) {
