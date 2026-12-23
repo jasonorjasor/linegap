@@ -1,6 +1,6 @@
 # Line history
 
-The bot looks at every line each 30 minutes to find picks, then forgets most of them. With `SAVE_LINES=true` it also keeps a compressed copy of each check, so ideas can be tested later on what was really on offer. **It makes no extra PropLine requests and does not change the picks.** It does not make them better by itself.
+The bot looks at every line each 30 minutes to find picks, then forgets most of them. With `SAVE_LINES=true` it also keeps a compressed copy of each check, so ideas can be tested later on what was really on offer. It also makes one more check about 10 minutes before each tip time, even with no picks, so the last line before every game is saved. That is about 4 extra PropLine requests on a typical day (8 at most in a replay of Nov 30 to Dec 21). **It does not change the picks** or make them better by itself.
 
 ```mermaid
 flowchart LR
@@ -21,6 +21,7 @@ A 10-game check is about 0.3 MB.
 
 ## Safeguards
 
+- A look before tip is skipped when a :05 or :35 check already lands 5 to 15 minutes before it. If it fails, it is tried once more 5 minutes before tip. It stops at the same 300 requests left as every other check, and it never locks or posts a pick.
 - Picks come first. Saving stops at 300 MB, or when the disk has less than 75 MB free. If saving fails, the log says so once and the picks carry on.
 - A file appears only when the whole response arrived.
 - Each download must match the server's SHA-256, open fully and be copied to a backup folder before it counts.

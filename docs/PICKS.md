@@ -36,7 +36,7 @@ The rules above decide the picks. These details are saved beside every locked li
 
 Books that copy another book's prices (Unibet, BetParx and BallyBet copy BetRivers; Courtside and DK Predictions copy DraftKings; Bet99 copies Sportzino) are never requested and never counted.
 
-Requests: one odds request every 30 minutes, plus lineups and injuries once per lock time and one closing request per tip time. A replay of Dec 20 (10 games, 7 tip times) used 46. They stop while 300 or fewer are left for the day.
+Requests: one odds request every 30 minutes, plus lineups and injuries once per lock time and one closing request per tip time (every tip time when lines are saved, see [Line history](LINE_HISTORY.md)). A replay of Dec 20 (10 games, 7 tip times) used 46. They stop while 300 or fewer are left for the day.
 
 ```bash
 npm run picks:preview   # One request: what the rules pick from the current lines
