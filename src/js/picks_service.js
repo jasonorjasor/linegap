@@ -1,6 +1,7 @@
 // Every 30 minutes on game days: get the lines, lock the best picks for games about to start, look for good picks in the later games,
 // post both if allowed, and grade finished ones. When the day's picks are all graded, one recap is posted.
 // About 10 minutes before each tip time, one more pull saves the closing look for the games already locked. That pull never locks.
+// Tip times with nothing locked get the same look, so the lines are always saved just before every game.
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -19,6 +20,8 @@ const GRADE_TIMEOUT_MS = 180000;
 const GRADE_VERSION = 2; // Matches VERSION in grade_picks.py
 const CLOSE_BEFORE_MINUTES = 10; // The closing look
 const CLOSE_AFTER_LOCK_MINUTES = 5; // A closing look right after the lock would show nothing
+const TIP_LOOK_MINUTES = [10, 5]; // Before every tip time. The second is used only if nothing was saved in the last 15 minutes before it
+const TIP_COVERED_MINUTES = 15; // A check this close to tip already counts as the look before it
 const RECAP_BY_HOUR = 9; // Pacific, the next morning: the recap goes out then even if a pick is still open
 const DETAILS_VERSION = 1; // Which set of details a record carries
 
@@ -59,10 +62,10 @@ const hourIn = (time, zone) => Number(new Intl.DateTimeFormat('en-US', { timeZon
 const pacificDay = time => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(time);
 const utcDay = time => new Date(time).toISOString().slice(0, 10); // PropLine's allowance resets at midnight UTC
 
-/** Whether to spend a request now. */
-function shouldPull(state, now) {
+/** Whether to spend a request now. A look before a tip is allowed at any hour, but it keeps every other limit. */
+function shouldPull(state, now, { beforeTip = false } = {}) {
   const hour = hourIn(now, ZONE);
-  if (hour < FIRST_HOUR || hour > LAST_HOUR) return { pull: false, why: 'outside game hours' };
+  if (!beforeTip && (hour < FIRST_HOUR || hour > LAST_HOUR)) return { pull: false, why: 'outside game hours' };
   if (state.noGamesLeft === pacificDay(now)) return { pull: false, why: 'no games left today' };
   if (state.remainingDay === utcDay(now) && state.remaining !== null && state.remaining <= MIN_LEFT) {
     return { pull: false, why: `only ${state.remaining} PropLine requests left today` };
@@ -112,10 +115,47 @@ function closeOf(record, look, time) {
   };
 }
 
+/** Tip times still ahead that no check has covered yet. */
+function openTips(state, time) {
+  const last = Date.parse(state.lastPull);
+  return (state.tips || []).map(tip => Date.parse(tip)).filter(tip => tip > time && !(last >= tip - TIP_COVERED_MINUTES * 60000));
+}
+
+/** Whether a :05 or :35 check will already land shortly before this tip. */
+function regularBefore(tip) {
+  for (let minutes = TIP_COVERED_MINUTES; minutes >= Math.min(...TIP_LOOK_MINUTES); minutes -= 1) {
+    const at = new Date(tip - minutes * 60000);
+    const hour = hourIn(at.getTime(), ZONE);
+    if (PULL_MINUTES.includes(at.getUTCMinutes()) && hour >= FIRST_HOUR && hour <= LAST_HOUR) return true;
+  }
+  return false;
+}
+
+/** When each open tip time should be looked at: 10 minutes before unless a check is already planned, then 5 minutes before if that one never came. */
+function tipLooks(state, time) {
+  const planned = Object.values(state.pending || {});
+  return openTips(state, time).flatMap(tip => {
+    const covered = regularBefore(tip) || planned.some(p => Date.parse(p.tip) === tip && Date.parse(p.closeAt) > time);
+    return TIP_LOOK_MINUTES.slice(covered ? 1 : 0).map(minutes => tip - minutes * 60000);
+  });
+}
+
 /** When the next closing pull is due, or null. */
 function nextClose(state, time) {
-  const due = Object.values(state.pending || {}).map(p => Date.parse(p.closeAt)).filter(at => Number.isFinite(at) && at > time);
+  const due = [...Object.values(state.pending || {}).map(p => Date.parse(p.closeAt)), ...tipLooks(state, time)].filter(at => Number.isFinite(at) && at > time);
   return due.length ? Math.min(...due) : null;
+}
+
+/** The next check: at :05 or :35, or a look before a tip when that comes first. */
+function nextRun(state, time) {
+  const next = new Date(time);
+  next.setUTCSeconds(0, 0);
+  const minute = PULL_MINUTES.find(m => m > next.getUTCMinutes());
+  if (minute === undefined) next.setUTCHours(next.getUTCHours() + 1, PULL_MINUTES[0]);
+  else next.setUTCMinutes(minute);
+  const closing = nextClose(state, time);
+  const regular = closing === null || next.getTime() <= closing;
+  return { at: regular ? next.getTime() : closing, regular };
 }
 
 function createPicksService({
@@ -182,8 +222,8 @@ function createPicksService({
     return numbers;
   }
 
-  async function pull(time, state, { regular = true } = {}) {
-    const decision = shouldPull(state, time);
+  async function pull(time, state, { regular = true, tipLook = false } = {}) {
+    const decision = shouldPull(state, time, { beforeTip: tipLook });
     if (!decision.pull) return { skipped: decision.why };
     const saved = readJsonl(files.picks);
     const archive = lineArchive?.begin(time);
@@ -197,7 +237,17 @@ function createPicksService({
     }
     archive?.finish(); // The full response arrived
     Object.assign(state, { remaining: lines.remaining, remainingDay: utcDay(time), lastPull: new Date(time).toISOString() });
-    const closed = close(lines.events, time, state, saved);
+    // Known a day and a half ahead, so an early game tomorrow has its look planned tonight
+    // Only while lines are being saved: without that, an extra look would be a wasted request
+    state.tips = !lineArchive ? [] : [...new Set(lines.events.filter(event => !event.live).map(event => Date.parse(event.commence_time)))]
+      .filter(tip => tip > time && tip - time < 36 * 3600000).sort((a, b) => a - b).map(tip => new Date(tip).toISOString());
+    // A look made only for another tip time leaves a locked game's closing look to its own time
+    const closingDue = !tipLook || Object.values(state.pending || {}).some(p => Date.parse(p.closeAt) <= time + 1000);
+    const closed = closingDue ? close(lines.events, time, state, saved) : 0;
+    if (!closingDue) {
+      log(`[picks] Lines saved before tip. ${lines.remaining ?? '?'} requests left today.`);
+      return { closed, saved: true };
+    }
     if (!regular) {
       log(`[picks] Closing look saved for ${closed} locked lines. ${lines.remaining ?? '?'} requests left today.`);
       return { closed };
@@ -313,15 +363,16 @@ function createPicksService({
     return state.lastRecap || null;
   }
 
-  /** A regular pull locks, saves closing looks and grades. A closing pull only saves closing looks. */
+  /** A regular pull locks, saves closing looks and grades. A closing pull only saves closing looks and the lines themselves. */
   async function tick({ regular = true } = {}) {
     if (busy) return null;
     busy = true;
     try {
       const time = now();
       const state = readState();
-      if (!regular && !Object.keys(state.pending || {}).length) return { skipped: 'no closing look waiting' };
-      const result = await pull(time, state, { regular });
+      const tipLook = !regular && openTips(state, time).some(tip => tip - time <= TIP_COVERED_MINUTES * 60000);
+      if (!regular && !tipLook && !Object.keys(state.pending || {}).length) return { skipped: 'no closing look waiting' };
+      const result = await pull(time, state, { regular, tipLook });
       writeState(state);
       if (regular) {
         await gradeDue(time);
@@ -334,25 +385,18 @@ function createPicksService({
     }
   }
 
-  /** Runs at :05 and :35 past each hour, and about 10 minutes before each locked game's tip. */
+  /** Runs at :05 and :35 past each hour, and about 10 minutes before each tip time. */
   function start() {
     const schedule = () => {
       const time = now();
-      const next = new Date(time);
-      next.setUTCSeconds(0, 0);
-      const minute = PULL_MINUTES.find(m => m > next.getUTCMinutes());
-      if (minute === undefined) next.setUTCHours(next.getUTCHours() + 1, PULL_MINUTES[0]);
-      else next.setUTCMinutes(minute);
-      const closing = nextClose(readState(), time);
-      const regular = closing === null || next.getTime() <= closing;
-      const at = regular ? next.getTime() : closing;
+      const { at, regular } = nextRun(readState(), time);
       setTimeout(() => { tick({ regular }).catch(error => log(`[picks] ${error.message}`)).finally(schedule); }, Math.max(at - time, 1000)).unref?.();
     };
     schedule();
-    log(`[picks] Lines every 30 minutes, ${FIRST_HOUR} a.m. to ${LAST_HOUR - 12}:35 p.m. Pacific. Posting is ${posts ? 'on' : 'off'}.`);
+    log(`[picks] Lines every 30 minutes, ${FIRST_HOUR} a.m. to ${LAST_HOUR - 12}:35 p.m. Pacific, and about 10 minutes before each tip. Posting is ${posts ? 'on' : 'off'}.`);
   }
 
   return { tick, start, pull, gradeDue, recapDue };
 }
 
-module.exports = { DATA_DIR, closeOf, createPicksService, files, nextClose, readJsonl, shouldPull };
+module.exports = { DATA_DIR, closeOf, createPicksService, files, nextClose, nextRun, readJsonl, shouldPull };
