@@ -70,14 +70,24 @@ test('the rules take the books\' side once per player and need the books\' price
   assert.equal(by[6].pick, false);
 });
 
-test('games lock shortly before tip, once, and picks stop at the daily cap', () => {
-  const props = Array.from({ length: RULES.maxPerDay + 2 }, (_, i) => ({ tip: TIP, eventId: 'e1', playerId: String(i), player: `P${i}`, stat: 'Points', line: 10.5, booksLine: 11.5, mainBooks: 2, chance: 0.6, priceBooks: 1 }));
+test('games lock shortly before tip, once', () => {
+  const props = [1, 2].map(i => ({ tip: TIP, eventId: 'e1', playerId: String(i), player: `P${i}`, stat: 'Points', line: 10.5, booksLine: 11.5, mainBooks: 2, chance: 0.6, priceBooks: 1 }));
   const later = { ...props[0], playerId: '99', eventId: 'e2', tip: '2026-12-21T02:00:00Z' };
   const { events, records } = lockGames([...props, later], { now: NOW });
   assert.deepEqual(events, ['e1']);
-  assert.equal(records.filter(r => r.kind === 'pick').length, RULES.maxPerDay);
-  assert.equal(records.filter(r => r.kind === 'tracked').length, 2);
+  assert.deepEqual(records.map(r => [r.playerId, r.kind, r.rules]), [['1', 'pick', RULES.version], ['2', 'pick', RULES.version]]);
   assert.equal(lockGames(props, { now: NOW, locked: new Set(['e1']) }).records.length, 0);
+});
+
+test('each game gives its strongest pick, plus any other at 53%, with no daily cap', () => {
+  const prop = (eventId, playerId, chance, more = {}) => ({ tip: TIP, eventId, playerId, player: `P${playerId}`, stat: 'Points', line: 10.5, booksLine: 11.5, mainBooks: 2, chance, priceBooks: 1, ...more });
+  const picks = props => lockGames(props, { now: NOW }).records.filter(r => r.kind === 'pick').map(r => r.playerId).sort();
+  assert.deepEqual(picks([prop('e1', '1', 0.522), prop('e1', '2', 0.528), prop('e1', '3', 0.525)]), ['2'], 'only the strongest when none is at 53%');
+  assert.deepEqual(picks([prop('e1', '1', 0.56), prop('e1', '2', 0.53), prop('e1', '3', 0.529)]), ['1', '2'], 'a strong second pick counts too');
+  assert.deepEqual(picks([prop('e1', '1', 0.6), prop('e2', '2', 0.521), prop('e2', '3', 0.519)]), ['1', '2'], 'games do not compete');
+  assert.deepEqual(picks([prop('e1', '1', 0.515)]), [], 'a game with nothing at 52% gives nothing');
+  assert.deepEqual(picks([prop('e1', '1', 0.45, { booksLine: 9.5 }), prop('e1', '2', 0.54)]), ['1', '2'], 'Less picks are ranked by their own side');
+  assert.equal(picks(Array.from({ length: 12 }, (_, i) => prop(`e${i}`, String(i), 0.52))).length, 12);
 });
 
 test('requests are spent only in game hours, on game days, and while the props board keeps its share', () => {
