@@ -19,7 +19,11 @@ The rules for best picks:
 1. Two or more sportsbooks set their own line away from PrizePicks. Take the books' side.
 2. One prop per player: the one with the biggest gap.
 3. The books' prices at the PrizePicks line give that side at least 52%.
-4. No more than 7 a day, earliest games first (5 a day before December 22, 2026). The record counts every pick, and the results page also shows each rules version on its own.
+4. Each game gives its strongest pick, plus any other pick the books put at 53% or higher. There is no daily limit.
+
+The record counts every pick, and the results page also shows each rules version on its own.
+
+Rule 4 started on December 24, 2026. Before that there was a daily limit, filled in tip order: 5 a day from December 20 and 7 a day from December 22. On busy nights the early games used it up, and stronger picks in later games were left out. On saved lines from Dec 1 to 21, the new rule went 45-27 and the 7-a-day limit 48-27, so it is meant to be fairer to late games, not to win more. The picks that only got in at 53% went 3-5, too few to judge. Picks left out are still saved and graded as `tracked`.
 
 The rules come from saved lines and results from Dec 1 to Dec 18, 2026. There, picks that met them went 55-35 (61%), with 21-16 on nights not used to choose them. That is a small sample, so the picks are labeled experimental. The 53% bar for good picks also comes from saved lines (Dec 1 to 20): more than 40 minutes before tip, picks at 53% went 46-27 and picks at 52% went 93-85. That bar was chosen on those same nights, so expect less. Every pick is graded against NBA box scores, and so is every other line gap, so the rule's record is public either way.
 

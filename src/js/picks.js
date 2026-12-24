@@ -1,11 +1,13 @@
 // The pick rules. They were fixed on December 20, 2026 from the props board's saved results. Change them only with a new start date,
 // so the record before and after a change is never mixed.
 // 2026-12-20: first version, 5 picks a day. 2026-12-22: 7 picks a day, nothing else changed.
+// 2026-12-24: no daily cap. Each game's strongest pick, plus any other in that game at 53% or higher. The cap filled in tip order, so early
+// games used it up. On saved lines (Dec 1 to 21) this went 45-27 and the cap 48-27: about the same, but late games are never shut out.
 const RULES = Object.freeze({
-  version: '2026-12-22',
+  version: '2026-12-24',
   minMainBooks: 2, // At least two books set their own main line
   minChance: 0.52, // Books' fair chance of the chosen side at the PrizePicks line
-  maxPerDay: 7,
+  extraChance: 0.53, // The bar for every pick after a game's strongest
   lockMinutes: 40, // Picks are final at the last pull before tip. Pulls are 30 minutes apart.
 });
 
@@ -51,10 +53,10 @@ const idOf = item => `${item.day}|${item.playerId}|${item.stat}`;
 
 /**
  * Lock the games starting before the next pull. Returns new records only; games already locked are skipped.
- * Picks are numbered in tip order and stop at the daily cap. The rest are kept as "tracked" for the record.
+ * Each game gives its strongest pick, plus any other at the higher bar. The rest are kept as "tracked" for the record.
  * `tests` holds the private test's extra picks: players whose biggest gap fails the price check but who have another prop that passes.
  */
-function lockGames(props, { now = Date.now(), locked = new Set(), pickedToday = new Map(), rules = RULES } = {}) {
+function lockGames(props, { now = Date.now(), locked = new Set(), rules = RULES } = {}) {
   const soon = props.filter(prop => !locked.has(prop.eventId) && Date.parse(prop.tip) - now <= rules.lockMinutes * 60000);
   const events = [...new Set(soon.map(prop => prop.eventId))];
   const candidates = findCandidates(soon, rules);
@@ -62,12 +64,13 @@ function lockGames(props, { now = Date.now(), locked = new Set(), pickedToday = 
   const tests = findCandidates(soon, TEST_RULES, { pricesFirst: true })
     .filter(item => !passed.has(`${item.day}|${item.playerId}`))
     .map(({ pick, ...rest }) => ({ id: `${idOf(rest)}|test`, kind: 'test', ...rest, rules: TEST_RULES.version, lockedAt: new Date(now).toISOString() }));
+  const picked = new Set(); // Games that have their strongest pick
   const records = candidates
     .sort((a, b) => a.tip.localeCompare(b.tip) || (b.sideChance ?? 0) - (a.sideChance ?? 0) || a.player.localeCompare(b.player))
     .map(item => {
       let kind = 'tracked';
-      if (item.pick && (pickedToday.get(item.day) || 0) < rules.maxPerDay) {
-        pickedToday.set(item.day, (pickedToday.get(item.day) || 0) + 1);
+      if (item.pick && (!picked.has(item.eventId) || item.sideChance >= rules.extraChance)) { // Strongest first within each game
+        picked.add(item.eventId);
         kind = 'pick';
       }
       const { pick, ...rest } = item;

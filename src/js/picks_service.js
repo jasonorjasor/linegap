@@ -295,9 +295,7 @@ function createPicksService({
     const later = lines.events.filter(event => !event.live && Date.parse(event.commence_time) > time);
     if (!later.some(event => pacificDay(Date.parse(event.commence_time)) === today)) state.noGamesLeft = today;
 
-    const pickedToday = new Map();
-    for (const record of saved) if (record.kind === 'pick') pickedToday.set(record.day, (pickedToday.get(record.day) || 0) + 1);
-    const { events, records: found, tests: extras } = lockGames(props, { now: time, locked: new Set(state.lockedEvents || []), pickedToday });
+    const { events, records: found, tests: extras } = lockGames(props, { now: time, locked: new Set(state.lockedEvents || []) });
     const known = new Set(saved.map(record => record.id));
     const records = found.filter(record => !known.has(record.id)); // After a crash between saving picks and saving state
     const tests = extras.filter(record => !known.has(record.id)); // Saved and graded, never posted

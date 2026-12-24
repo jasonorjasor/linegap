@@ -34,7 +34,7 @@ It also covers the next opponent: what that defense allows in that stat, overall
 | In Discord | What it does |
 |---|---|
 | **Good picks** | Posted through the day, as soon as a line qualifies |
-| **Best picks** | Checked again right before tip, at most 7 a day |
+| **Best picks** | Checked again right before tip: each game's strongest, plus any other at 53% or higher |
 | **Nightly recap** | Every pick's result and the running record |
 | `/prop` | A player's results against a line, plus the next opponent's defense, play types and a shot chart |
 | `/results` | The full record, split by 20+ details such as gap size, injuries and time before tip |
@@ -67,7 +67,7 @@ flowchart TD
 - **Safe to interrupt.** Picks are saved before they are posted, and grades are only ever added, never overwritten. A crash, restart or failed post does not lose a pick.
 - **Grading that handles the odd cases.** Players who never play, leave in the first half, or have a game postponed are voids, not losses. Unfinished games and missing data wait for the next run.
 - **SQL analytics on top of an append-only log.** The saved files are the permanent record, and a SQLite database is built from them. Views use window functions to find the newest grade and any regrade, and label each pick 22 ways for `/results`. A test proves a damaged database rebuilds itself without losing a pick.
-- **296 automated tests** across Node and Python, run offline on every push.
+- **297 automated tests** across Node and Python, run offline on every push.
 
 ## What the data says so far
 

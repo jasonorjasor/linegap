@@ -19,7 +19,7 @@ async function preview() {
   const gaps = findCandidates(props);
   const picks = gaps.filter(g => g.pick).sort((a, b) => a.tip.localeCompare(b.tip) || b.sideChance - a.sideChance);
   console.log(`${events.length} games, ${props.length} PrizePicks lines, ${gaps.length} line gaps (one per player), ${picks.length} meet the rules. ${remaining ?? '?'} requests left today.`);
-  console.log(`Rules ${RULES.version}: ${RULES.minMainBooks}+ books set their own line away from PrizePicks; take their side; books give that side ${RULES.minChance * 100}%+ at the PrizePicks line; ${RULES.maxPerDay} a day at most, earliest games first.\n`);
+  console.log(`Rules ${RULES.version}: ${RULES.minMainBooks}+ books set their own line away from PrizePicks; take their side; books give that side ${RULES.minChance * 100}%+ at the PrizePicks line; the strongest from each game, plus any other at ${RULES.extraChance * 100}%+.\n`);
   const zone = { timeZone: 'America/Los_Angeles', weekday: 'short', hour: 'numeric', minute: '2-digit' };
   for (const pick of picks) {
     console.log(`${new Date(pick.tip).toLocaleString('en-US', zone).padEnd(14)} ${pick.player} ${pick.stat} ${pick.side} ${pick.line} | books' line ${pick.booksLine} (${pick.mainBooks}), ${(pick.sideChance * 100).toFixed(1)}% from ${pick.priceBooks} book${pick.priceBooks === 1 ? '' : 's'}`);
