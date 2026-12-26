@@ -10,7 +10,7 @@ Built with Node.js, Python, SQL (SQLite), discord.js, pandas and Docker. It runs
 
 **[Join the Discord server](https://discord.gg/CUK6bruJMS)** to see the picks and nightly recaps live, or to try `/prop` yourself.
 
-https://github.com/user-attachments/assets/f698ecb9-de45-43ae-bb32-680b652548b6
+https://github.com/user-attachments/assets/2a7056c5-888b-49ac-b5d8-d29a9100321f
 
 ## What it posts
 
