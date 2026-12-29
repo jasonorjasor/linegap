@@ -77,6 +77,36 @@ test('an ungraded pick holds the recap only until the next morning', async () =>
   assert.match(recaps[0].description, /not graded yet/);
 });
 
+test('the recap marks picks that fell under the bar or that the books went against, and counts each group', async () => {
+  fs.rmSync(files.state, { force: true });
+  const row = (n, kind, day, result, chance, more = {}) => ({
+    pick: { ...prop(n), id: `${day}|${n}|${kind}`, kind, day, tip: day === '2026-12-22' ? TIP : '2026-12-22T00:00:00Z', side: 'More', sideChance: 0.54 },
+    grade: { id: `${day}|${n}|${kind}`, result, actual: 12 }, close: { id: `${day}|${n}|${kind}`, sideChance: chance, booksLine: 11.5, ...more },
+  });
+  const rows = [
+    row(1, 'good', '2026-12-22', 'win', 0.53), // Exactly at the good bar
+    row(2, 'good', '2026-12-22', 'loss', 0.525), // Under it for a good pick
+    row(3, 'pick', '2026-12-22', 'win', 0.525), // Still over the best-pick bar
+    row(4, 'good', '2026-12-22', 'loss', 0.48),
+    row(5, 'good', '2026-12-22', 'win', null, { booksLine: 9.5 }), // No price left at our number, and the books' line crossed it
+    row(6, 'good', '2026-12-22', 'win', null),
+    row(7, 'good', '2026-12-21', 'loss', 0.47),
+  ];
+  for (const [name, key] of [['picks', 'pick'], ['grades', 'grade'], ['closes', 'close']]) fs.writeFileSync(files[name], rows.map(r => `${JSON.stringify(r[key])}\n`).join(''));
+  const recaps = [];
+  const service = createPicksService({ key: 'k', log: () => {}, posts: { recap: async (...args) => { recaps.push(buildRecapEmbed(...args).toJSON()); } } });
+  await service.recapDue(Date.parse('2026-12-23T17:05:00Z'), { lastRecap: '2026-12-21' });
+  const line = n => recaps[0].description.split('\n').find(l => l.includes(`**P${n}**`)).replace(/^.*\(12\)/, '').trim();
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(line), ['', '🔸 52.5% at tip', '', '🔻 48.0% at tip', '🔻', '']);
+  const field = recaps[0].fields.find(f => /before tip/i.test(f.name)).value.split('\n');
+  assert.deepEqual(field, [
+    'Still met the bar: **2-0**, all time 2-0',
+    '🔸 Under the bar: **0-1**, all time 0-1',
+    '🔻 Books went against it: **1-1**, all time 1-2',
+    'No price to check: **1-0**, all time 1-0',
+  ]);
+});
+
 test('a long list is split into posts that fit Discord', async () => {
   const sent = [];
   const main = { name: 'main', send: async ({ embeds }) => sent.push(embeds[0].toJSON()) };

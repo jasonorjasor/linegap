@@ -11,6 +11,7 @@ const { RULES, gameDay, goodPicks, lockGames, tally } = require('./picks');
 const { describe } = require('./pick_details');
 const { findUpdates } = require('./pick_updates');
 const { markEmbed } = require('./posts');
+const { TIP_STATUS, tipStatus } = require('./tip_status');
 
 const BASE_DIR = path.resolve(__dirname, '..', '..');
 const DATA_DIR = path.resolve(BASE_DIR, process.env.DATA_DIR || 'data/active', 'picks');
@@ -395,6 +396,8 @@ function createPicksService({
     if (!posts) return null;
     const mine = readJsonl(files.picks).filter(r => r.kind === 'pick' || r.kind === 'good');
     const grades = new Map(readJsonl(files.grades).map(g => [g.id, g]));
+    const closes = new Map(readJsonl(files.closes).map(c => [c.id, c]));
+    const statusOf = r => tipStatus(r, closes.get(r.id));
     const today = pacificDay(time);
     const recent = pacificDay(time - 36 * 3600000); // Never recap old days after an outage
     const days = [...new Set(mine.map(r => pacificDay(Date.parse(r.tip))))].filter(d => d >= recent && d <= today && d > (state.lastRecap || '')).sort();
@@ -405,16 +408,21 @@ function createPicksService({
       if (!over || !(late || rows.every(r => grades.has(r.id)))) continue;
       const tiers = [['Best picks', 'pick'], ['Good picks', 'good']].map(([name, kind]) => {
         const chosen = rows.filter(r => r.kind === kind);
-        return { name, rows: chosen.map(pick => ({ pick, grade: grades.get(pick.id) || null })), day: tally(chosen, grades) };
+        return { name, rows: chosen.map(pick => ({ pick, grade: grades.get(pick.id) || null, atTip: { status: statusOf(pick), chance: closes.get(pick.id)?.sideChance ?? null } })), day: tally(chosen, grades) };
       });
       const best = mine.filter(r => r.kind === 'pick');
       const good = mine.filter(r => r.kind === 'good');
       const bet = r => [r.day, r.player, r.stat, r.side, r.line].join('|');
       const bestBets = new Set(best.map(bet));
-      const totals = [['Best picks', best], ['Good picks', good], ['Both together', [...best, ...good.filter(r => !bestBets.has(bet(r)))]]] // The same bet counts once
+      const both = [...best, ...good.filter(r => !bestBets.has(bet(r)))]; // The same bet counts once
+      const totals = [['Best picks', best], ['Good picks', good], ['Both together', both]]
         .map(([name, list]) => ({ name, posted: list.length, all: tally(list, grades) }));
       try {
-        await posts.recap(day, tiers, totals);
+        const atTip = Object.keys(TIP_STATUS).map(status => {
+          const list = both.filter(r => statusOf(r) === status);
+          return { status, day: tally(list.filter(r => pacificDay(Date.parse(r.tip)) === day), grades), all: tally(list, grades) };
+        });
+        await posts.recap(day, tiers, totals, atTip);
         state.lastRecap = day;
         log(`[picks] Recap posted for ${day}.`);
       } catch (error) {

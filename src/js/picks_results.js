@@ -2,8 +2,9 @@
 // The counting is done in SQL, from a database built out of the saved files (picks_db.js and sql/picks_schema.sql).
 const fs = require('fs');
 const path = require('path');
-const { RULES } = require('./picks');
+const { GOOD_RULES, RULES } = require('./picks');
 const { build, inMemory } = require('./picks_db');
+const { TIP_STATUS, tipPercent } = require('./tip_status');
 
 const ENOUGH = 100; // Below this many decided picks a group's rate says almost nothing
 // PrizePicks' standard payouts, from its help center (Payouts page, last updated December 10, 2026; checked December 21, 2026).
@@ -75,6 +76,7 @@ const SPLITS = Object.entries({
   'Side': 'by_side',
   'Picks from the same game': 'by_same_game',
   "Closing-line value (books' chance)": 'by_closing_value',
+  'Where the books stood just before tip': 'by_at_tip',
   'PrizePicks moved its line before tip': 'by_prizepicks_move',
   'Started the game': 'by_started',
   'Game went to overtime': 'by_overtime',
@@ -124,6 +126,16 @@ function totalsOf(db) {
   });
 }
 
+/** Every posted bet once, by where the books stood just before tip, and the ones that slipped or turned, newest first. */
+function atTipOf(db) {
+  const [, posted] = TOTALS[2];
+  const names = Object.values(TIP_STATUS).map(s => s.name);
+  const rows = new Map(db.prepare(`SELECT at_tip AS name, ${COUNTS} FROM labels WHERE ${posted} GROUP BY 1`).all().map(row => [row.name, row]));
+  const picks = db.prepare(`SELECT id, kind, day, player, stat, side, line, side_chance AS before, tip_chance AS after, books_line, tip_books_line, at_tip, result, actual
+    FROM labels WHERE (${posted}) AND at_tip IN (?, ?) ORDER BY day DESC, at_tip, player`).all(TIP_STATUS.under.name, TIP_STATUS.against.name);
+  return { groups: names.filter(name => rows.has(name)).map(name => ({ name, ...counted(rows.get(name)) })), picks: picks.map(row => ({ ...row })) };
+}
+
 /** The whole record from an open database. */
 function summarizeDb(db) {
   db.exec('DROP TABLE IF EXISTS temp.labels; CREATE TEMP TABLE labels AS SELECT * FROM pick_labels'); // Worked out once, read many times
@@ -139,6 +151,7 @@ function summarizeDb(db) {
   return {
     rules: RULES, regraded: db.prepare('SELECT COUNT(*) AS n FROM regraded_picks WHERE pick_id NOT IN (SELECT id FROM picks WHERE kind = \'test\')').get().n, breakEvens: breakEvens(), first, last,
     totals: totalsOf(db),
+    atTip: atTipOf(db),
     sets: sets.map(([name, where, values]) => ({
       name,
       overall: counted(db.prepare(`SELECT ${COUNTS} FROM labels WHERE ${where}`).get(...values)),
@@ -173,6 +186,7 @@ function verdict(overall, evens) {
 function text(summary) {
   const out = [`Rules ${summary.rules.version}. Experimental, not betting advice.`, '\nTotals:'];
   for (const t of summary.totals) out.push(`  ${t.name}: ${t.posted} posted, ${t.win}-${t.loss}${t.rate === null ? '' : ` (${pct(t.rate)})`}`);
+  if (summary.atTip.groups.length) out.push(`\nJust before tip: ${summary.atTip.groups.map(g => `${g.name}: ${g.win}-${g.loss}`).join(', ')}.`);
   for (const set of summary.sets.filter(s => !s.name.includes(', rules '))) { // Those are on the page
     const o = set.overall;
     out.push(`\n${set.name}: ${o.win}-${o.loss}${o.rate === null ? '' : ` (${pct(o.rate)})`}, ${o.push} pushes, ${voidText(o)}, ${o.open} not graded yet.`);
@@ -191,6 +205,8 @@ function html(summary) {
   const row = g => `<tr${g.enough ? '' : ' class="few"'}><td>${escape(g.name)}</td><td>${g.decided}</td><td>${g.win}-${g.loss}</td><td>${pct(g.rate)}</td><td>${rangeText(g.range)}</td><td>${g.push}</td><td>${g.void}</td><td>${g.open}</td><td>${g.decided ? (g.enough ? '' : 'Too few to mean anything') : 'None decided yet'}</td></tr>`;
   const head = '<tr><th>Group</th><th>Decided</th><th>W-L</th><th>Win rate</th><th>95% range</th><th>Pushes</th><th title="Did not play, left in the first half, or game not played">Void</th><th title="Not graded yet">Open</th><th></th></tr>';
   const totals = summary.totals.map(t => `<tr><td>${escape(t.name)}</td><td>${t.posted}</td><td>${t.win}-${t.loss}</td><td><b>${pct(t.rate)}</b></td><td>${t.push}</td><td>${t.void}</td><td>${t.open}</td></tr>`).join('');
+  const books = (from, to) => (to === null || to === from ? `${from}` : `${from} → ${to}`);
+  const moved = summary.atTip.picks.map(p => `<tr><td>${escape(p.day.slice(5))}</td><td>${escape(p.player)}</td><td>${escape(`${p.stat} ${p.side} ${p.line}`)}</td><td>${p.kind === 'good' ? 'Good' : 'Best'}</td><td>${tipPercent(p.before)} → ${p.after === null ? 'no price' : tipPercent(p.after)}</td><td>${books(p.books_line, p.tip_books_line)}</td><td>${p.at_tip === TIP_STATUS.against.name ? '🔻 Against it' : '🔸 Under the bar'}</td><td>${escape(p.result)}${p.actual === null ? '' : ` (${p.actual})`}</td></tr>`).join('');
   const sets = summary.sets.map(set => {
     const c = set.closing;
     return `<section><h2>${escape(set.name)}</h2>
@@ -209,7 +225,7 @@ body{font:15px/1.45 system-ui,sans-serif;max-width:980px;margin:24px auto;paddin
 h1{font-size:22px;margin:0 0 4px} h2{font-size:19px;margin:32px 0 6px;border-top:1px solid #d0d7de;padding-top:16px} h3{font-size:15px;margin:18px 0 4px}
 .totals{font-size:17px} .totals th:nth-child(n),.totals td:nth-child(n){width:auto} .totals tr:last-child td{font-weight:600}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-variant-numeric:tabular-nums} th:first-child,td:first-child{width:20%} th:nth-child(5),td:nth-child(5){width:13%} th:last-child,td:last-child{width:21%} td,th{white-space:nowrap;overflow:hidden;text-overflow:ellipsis} th,td{text-align:left;padding:4px 8px;border-bottom:1px solid #eaeef2} th{font-weight:600;color:#57606a;font-size:13px}
-tr.few td{color:#6e7781} .note{color:#57606a} .big{font-size:28px;font-weight:600;margin:4px 0} .big span{font-size:18px;color:#57606a}
+tr.few td{color:#6e7781} .note{color:#57606a} summary{cursor:pointer;font-weight:600} .moved th:nth-child(n),.moved td:nth-child(n){width:auto} .moved{table-layout:auto} .big{font-size:28px;font-weight:600;margin:4px 0} .big span{font-size:18px;color:#57606a}
 @media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3} th,.note,.big span{color:#9198a1} tr.few td{color:#7d8590} td,th{border-color:#30363d} h2{border-color:#30363d}}
 </style></head><body>
 <h1>LineGap pick record</h1>
@@ -217,6 +233,11 @@ tr.few td{color:#6e7781} .note{color:#57606a} .big{font-size:28px;font-weight:60
 <h3>Totals</h3>
 <table class="totals"><tr><th>Picks</th><th>Posted</th><th>W-L</th><th>Win rate</th><th>Pushes</th><th>Void</th><th>Open</th></tr>${totals}</table>
 <p class="note">Win rate is wins out of wins and losses. A pick posted as both good and best at the same line counts once in "Both together".</p>
+<h3>Where the books stood just before tip</h3>
+<table>${head}${summary.atTip.groups.map(row).join('')}</table>
+<p class="note">At the last look before tip, about 10 minutes out for most games. The bar is ${RULES.minChance * 100}% for best picks and ${GOOD_RULES.minChance * 100}% for good picks. "Under the bar" means the books still leaned our way but not enough to post the pick again. "Books went against it" means below 50%, or their line crossed ours with no price left at our number. These picks all still count in the record.</p>
+${moved ? `<details><summary>The ${summary.atTip.picks.length} picks that slipped under the bar or had the books go against them</summary>
+<table class="moved"><tr><th>Day</th><th>Player</th><th>Pick</th><th>Tier</th><th>Books' chance</th><th>Books' line</th><th>At tip</th><th>Result</th></tr>${moved}</table></details>` : ''}
 <h3>Break-even win rate per pick</h3>
 <table><tr><th>Entry</th><th>Break-even</th></tr>${summary.breakEvens.map(b => `<tr><td>${escape(b.entry)}</td><td>${pct(b.rate)}</td></tr>`).join('')}</table>
 <p class="note">From ${escape(PAYOUTS.source)}. Assumes picks win or lose independently; PrizePicks pays less on some lineups, such as several players from the same game.${summary.regraded ? ` ${summary.regraded} picks were regraded; every grade line is kept.` : ''}</p>

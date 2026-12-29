@@ -14,6 +14,8 @@ Every later check looks at the posted good picks again. If one turns bad before 
 
 Flagged picks are still graded at the line they were first posted at and still count in the record. Dropping them would make the record look better than what people could have played. The results page shows them as their own group.
 
+The recap and results page also say where the books stood on each posted pick at the last look before tip: it **still met the bar** (52% for best picks, 53% for good picks), slipped **under the bar** (🔸), or the books **went against it** (🔻, below 50%, or their line crossed ours with no price left at our number). This is only a label. It never changes a pick or its grade.
+
 The rules for best picks:
 
 1. Two or more sportsbooks set their own line away from PrizePicks. Take the books' side.

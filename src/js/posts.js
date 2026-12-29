@@ -1,5 +1,6 @@
 // What the bot posts to Discord: best picks, good picks and the nightly recap, and which channel each one goes to.
 const { EmbedBuilder } = require('discord.js');
+const { TIP_STATUS, tipPercent } = require('./tip_status');
 
 const ZONE = 'America/Los_Angeles';
 const DISCLAIMER = 'Experimental, not betting advice.';
@@ -81,23 +82,33 @@ function markEmbed(embed, pick, why) {
   return { ...embed, description: blocks.join('\n\n') };
 }
 
-function resultLine({ pick, grade }) {
+/** " 🔻 48.0% at tip" for a pick that slipped under its bar or that the books went against. Nothing for the rest. */
+function tipMark({ status, chance } = {}) {
+  const mark = TIP_STATUS[status]?.mark;
+  return mark ? ` ${mark}${typeof chance === 'number' ? ` ${tipPercent(chance)} at tip` : ''}` : '';
+}
+
+function resultLine({ pick, grade, atTip }) {
   const result = grade?.result || 'open';
   const why = result === 'open' ? 'not graded yet' : result === 'void' ? `void, ${VOID_WHY[grade.reason] || VOID_WHY.did_not_play}` : String(grade.actual);
-  return `${MARKS[result]} **${pick.player}** ${pick.stat} ${pick.side} ${pick.line} (${why})`;
+  return `${MARKS[result]} **${pick.player}** ${pick.stat} ${pick.side} ${pick.line} (${why})${tipMark(atTip)}`;
 }
 
 /**
  * `tiers` is [{ name, rows: [{ pick, grade }], day: tally }]. Tiers without a pick that day are left out.
  * `totals` is [{ name, posted, all: tally }], the record since the first pick.
+ * `atTip` is [{ status, day: tally, all: tally }]: how picks did by where the books stood just before tip. The same bet counts once.
  */
-function buildRecapEmbed(day, tiers, totals) {
+function buildRecapEmbed(day, tiers, totals, atTip = []) {
   const extras = t => [t.push && `${t.push} push`, t.void && `${t.void} void`].filter(Boolean).map(x => `, ${x}`).join('');
   const date = new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
+  const stood = atTip.filter(t => Object.values(t.day).some(Boolean))
+    .map(t => `${TIP_STATUS[t.status].mark} ${TIP_STATUS[t.status].name}: **${wins(t.day)}**, all time ${wins(t.all)}`.trim());
   return new EmbedBuilder()
     .setColor(0x8957e5)
     .setTitle(`Recap: ${date}`)
     .setDescription(tiers.filter(t => t.rows.length).map(t => `**${t.name}: ${wins(t.day)}**${extras(t.day)}\n${t.rows.map(resultLine).join('\n')}`).join('\n\n').slice(0, 4000))
+    .addFields(stood.length ? [{ name: 'Where the books stood just before tip', value: stood.join('\n') }] : [])
     .addFields({ name: 'All time', value: totals.map(t => `${t.name}: **${wins(t.all)}**${rate(t.all)}, ${t.posted} posted`).join('\n') })
     .setFooter({ text: `Pushes and voids don't count in the win rate. ${DISCLAIMER}` });
 }
@@ -128,7 +139,7 @@ function createPosts(client, env = process.env) {
     updates: async updates => {
       for (let i = 0; i < updates.length; i += PER_POST) await send('good', buildUpdateEmbed(updates.slice(i, i + PER_POST)));
     },
-    recap: (day, tiers, totals) => send('recap', buildRecapEmbed(day, tiers, totals)),
+    recap: (...args) => send('recap', buildRecapEmbed(...args)),
   };
 }
 
