@@ -21,7 +21,7 @@ A 10-game check is about 0.3 MB.
 
 ## Safeguards
 
-- A look before tip is skipped when a :05 or :35 check already lands 5 to 15 minutes before it. If it fails, it is tried once more 5 minutes before tip. It stops at the same 300 requests left as every other check, and it never locks or posts a pick.
+- A look before tip is skipped when a :05 or :35 check already lands 5 to 15 minutes before it. If it fails, it is tried once more 5 minutes before tip. It stops at the same 300 requests left as every other check, and it makes picks only for a game whose own check failed.
 - Picks come first. Saving stops at 300 MB, or when the disk has less than 75 MB free. If saving fails, the log says so once and the picks carry on.
 - A file appears only when the whole response arrived.
 - Each download must match the server's SHA-256, open fully and be copied to a backup folder before it counts.

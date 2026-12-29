@@ -90,6 +90,24 @@ test('each game gives its strongest pick, plus any other at 53%, with no daily c
   assert.equal(picks(Array.from({ length: 12 }, (_, i) => prop(`e${i}`, String(i), 0.52))).length, 12);
 });
 
+// One game's books' chances, and the ones that should be posted, strongest first
+const ONE_GAME = [
+  { chances: [0.529, 0.524], posted: [0.529] },
+  { chances: [0.54, 0.532, 0.525], posted: [0.54, 0.532] },
+  { chances: [0.519], posted: [] },
+];
+
+for (const { chances, posted } of ONE_GAME) {
+  test(`one game with ${chances.map(c => `${(c * 100).toFixed(1)}%`).join(', ')} gives ${posted.map(c => `${(c * 100).toFixed(1)}%`).join(', ') || 'nothing'}`, () => {
+    const props = chances.map((chance, i) => ({ tip: TIP, eventId: 'e1', playerId: String(i), player: `P${i}`, stat: 'Points', line: 10.5, booksLine: 11.5, mainBooks: 2, chance, priceBooks: 1 }));
+    for (const order of [props, [...props].reverse()]) { // The order the lines arrive in must not matter
+      const { records } = lockGames(order, { now: NOW });
+      assert.deepEqual(records.filter(r => r.kind === 'pick').map(r => r.sideChance), posted);
+      assert.equal(records.length, chances.length, 'the rest are still saved as tracked');
+    }
+  });
+}
+
 test('requests are spent only in game hours, on game days, and while the props board keeps its share', () => {
   assert.equal(shouldPull({}, NOW).pull, true);
   assert.equal(shouldPull({}, Date.parse('2026-12-20T12:00:00Z')).pull, false); // 4 a.m. Pacific
@@ -188,4 +206,33 @@ test('private test picks are saved and graded, but never posted, recapped or cou
   const { summarize } = require('../src/js/picks_results');
   const { sets } = summarize({ picks: saved, grades: readJsonl(files.grades), closes: [] });
   assert.deepEqual(sets.map(s => s.overall.win), [0, 0, 0, 1]);
+});
+
+test('the picks that are posted are the ones the per-game rule chose, from the books\' prices to Discord', async () => {
+  // The two prices that give More this chance once the book's cut is taken out
+  const priced = (point, chance, extra) => pair(point, (-100 * chance) / (1 - chance), (100 * chance) / (1 - chance), extra);
+  for (const { chances, posted } of ONE_GAME) {
+    for (const file of [files.picks, files.grades, files.closes, files.state]) fs.rmSync(file, { force: true });
+    const who = i => ({ player_id: `nba:${i}`, description: `Player ${i}` });
+    const books = [
+      book('prizepicks', [market(chances.flatMap((_, i) => pair(8.5, -137, -137, { ...who(i), dfs_odds_type: 'standard' })))]),
+      ...['draftkings', 'fanduel'].map(key => book(key, [
+        market(chances.flatMap((_, i) => pair(9.5, -110, -110, who(i)))),
+        market(chances.flatMap((chance, i) => priced(8.5, chance, who(i))), { line_type: 'alternate' }),
+      ])),
+    ];
+    const sent = [];
+    const service = createPicksService({
+      key: 'k', now: () => NOW, log: () => {}, context: async () => null,
+      posts: { picks: async (tier, picks) => { sent.push(...picks.map(p => [tier, p.id, Math.round(p.sideChance * 1000) / 1000])); }, recap: async () => {} },
+      fetchLinesImpl: async () => ({ events: [event({ books })], remaining: 900 }),
+      fetchLineupsImpl: async () => ({ data: {}, remaining: 899 }), fetchInjuriesImpl: async () => ({ data: {}, remaining: 898 }),
+      grade: async () => [],
+    });
+    await service.tick();
+    const saved = readJsonl(files.picks);
+    assert.deepEqual(sent.map(([tier, , chance]) => [tier, chance]), posted.map(chance => ['best', chance]));
+    assert.deepEqual(sent.map(([, id]) => id), saved.filter(r => r.kind === 'pick').map(r => r.id), 'saved and posted are the same picks');
+    assert.equal(saved.length, chances.length);
+  }
 });
