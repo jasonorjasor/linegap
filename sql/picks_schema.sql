@@ -76,7 +76,8 @@ CREATE TABLE closes (
   books_line REAL,
   side_chance REAL,
   clv_chance REAL,                   -- Closing-line value: above 0 means the books moved toward our side
-  clv_line REAL
+  clv_line REAL,
+  at_tip TEXT                        -- The chance above against the bar the pick had to meet (src/js/tip_status.js)
 );
 
 -- Good picks that turned bad after they were posted: 'turned' (the books stopped favoring them) or 'gone' (every line taken down).
@@ -104,7 +105,8 @@ WHERE result <> before;
 CREATE VIEW pick_results AS
 SELECT p.*,
   COALESCE(g.result, 'open') AS result, g.void_reason, g.actual, g.minutes, g.started, g.overtime,
-  CASE WHEN c.missing = 0 THEN 1 ELSE 0 END AS has_close, c.prizepicks_moved, c.clv_chance, c.clv_line
+  CASE WHEN c.missing = 0 THEN 1 ELSE 0 END AS has_close, c.prizepicks_moved, c.clv_chance, c.clv_line,
+  c.side_chance AS tip_chance, c.books_line AS tip_books_line, COALESCE(c.at_tip, 'No price to check') AS at_tip
 FROM picks p
 LEFT JOIN latest_grades g ON g.pick_id = p.id
 LEFT JOIN closes c ON c.pick_id = p.id;
@@ -139,6 +141,7 @@ SELECT r.*,
   CASE WHEN NOT has_details THEN 'no details saved' WHEN same_game_picks >= 2 THEN '2 or more' ELSE '1' END AS by_same_game,
   CASE WHEN NOT has_close OR clv_chance IS NULL THEN 'no closing look' WHEN clv_chance > 0.005 THEN 'moved toward our side'
     WHEN clv_chance < -0.005 THEN 'moved away' ELSE 'about the same' END AS by_closing_value,
+  at_tip AS by_at_tip,
   CASE WHEN NOT has_close THEN 'no closing look' WHEN prizepicks_moved IS NULL THEN 'unknown' WHEN prizepicks_moved THEN 'yes' ELSE 'no' END AS by_prizepicks_move,
   CASE WHEN result = 'open' THEN 'not graded yet' WHEN started IS NULL THEN 'unknown' WHEN started THEN 'yes' ELSE 'no' END AS by_started,
   CASE WHEN result = 'open' THEN 'not graded yet' WHEN overtime IS NULL THEN 'unknown' WHEN overtime THEN 'yes' ELSE 'no' END AS by_overtime,

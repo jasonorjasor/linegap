@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { build, inMemory, query } = require('../src/js/picks_db');
 const { createResultsCommand } = require('../src/js/results_command');
-const { summarize, writeResults } = require('../src/js/picks_results');
+const { html, summarize, text, writeResults } = require('../src/js/picks_results');
 
 const pick = (id, more = {}) => ({ id, kind: 'pick', rules: '2026-12-22', day: '2026-12-21', tip: '2026-12-22T00:30:00Z', player: `Player ${id}`, stat: 'Points', side: 'More', line: 10, booksLine: 11, mainBooks: 3, sideChance: 0.55, ...more });
 const DATA = {
@@ -76,6 +76,21 @@ test('totals count every posted pick, and the same bet posted twice only once to
     grades: [{ id: 'a', result: 'win' }, { id: 'b', result: 'win' }, { id: 'c', result: 'loss' }, { id: 'e', result: 'win' }, { id: 'f', result: 'win' }], closes: [],
   });
   assert.deepEqual(totals.map(t => [t.name, t.posted, t.win, t.loss, t.open, t.rate]), [['Best picks', 2, 1, 0, 1, 1], ['Good picks', 2, 1, 1, 0, 0.5], ['Both together', 3, 1, 1, 1, 0.5]]);
+});
+
+test('results show which posted picks fell under the bar or had the books go against them', () => {
+  const data = {
+    picks: [pick('a'), pick('b', { kind: 'good' }), pick('c', { kind: 'good', player: '<Tricky>' }), pick('d'), pick('e', { kind: 'tracked' })],
+    grades: ['a', 'b', 'c', 'd', 'e'].map((id, i) => ({ id, result: i % 2 ? 'win' : 'loss', actual: 9 })),
+    closes: [{ id: 'a', sideChance: 0.52, booksLine: 11 }, { id: 'b', sideChance: 0.52, booksLine: 11 }, { id: 'c', sideChance: 0.46, booksLine: 9 }, { id: 'e', sideChance: 0.4, booksLine: 9 }],
+  };
+  const summary = summarize(data);
+  assert.deepEqual(summary.atTip.groups.map(g => [g.name, g.win, g.loss]), [['Still met the bar', 0, 1], ['Under the bar', 1, 0], ['Books went against it', 0, 1], ['No price to check', 1, 0]]);
+  assert.deepEqual(summary.atTip.picks.map(p => [p.id, p.before, p.after]), [['c', 0.55, 0.46], ['b', 0.55, 0.52]], 'went against first within a day');
+  assert.match(text(summary), /Under the bar: 1-0/);
+  const page = html(summary);
+  assert.match(page, /&lt;Tricky&gt;/);
+  assert.doesNotMatch(page, /Player e/, 'picks that were never posted are not listed');
 });
 
 test('the results page comes from the database, also before any pick exists', () => {

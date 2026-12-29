@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
+const { TIP_STATUS, tipStatus } = require('./tip_status');
 
 const SCHEMA = path.resolve(__dirname, '..', '..', 'sql', 'picks_schema.sql');
 const FIRST_RULES = '2026-12-20'; // Records from before the rules version was saved
@@ -32,9 +33,10 @@ const gradeRow = (g, i) => ({
   started: flag(g.started), overtime: flag(g.overtime), version: g.version, graded_at: g.gradedAt,
 });
 
-const closeRow = c => ({
+const closeRow = (c, pick) => ({
   pick_id: c.id, closed_at: c.closedAt, missing: c.missing ? 1 : 0, prizepicks_line: c.prizepicksLine, prizepicks_moved: flag(c.prizepicksMoved),
   books_line: c.booksLine, side_chance: c.sideChance, clv_chance: c.clv?.chance, clv_line: c.clv?.line,
+  at_tip: pick ? TIP_STATUS[tipStatus(pick, c)].name : null,
 });
 
 const updateRow = u => ({ pick_id: u.id, why: u.why, flagged_at: u.at, side_chance: u.chance, books_line: u.booksLine, prizepicks_line: u.prizepicksLine });
@@ -53,7 +55,8 @@ function load(db, { picks, grades, closes, updates = [] }) {
     db.exec(fs.readFileSync(SCHEMA, 'utf8'));
     insert(db, 'picks', picks.map(pickRow));
     insert(db, 'grades', grades.map(gradeRow));
-    insert(db, 'closes', closes.map(closeRow), 'OR REPLACE'); // The newest look counts
+    const byId = new Map(picks.map(p => [p.id, p]));
+    insert(db, 'closes', closes.map(c => closeRow(c, byId.get(c.id))), 'OR REPLACE'); // The newest look counts
     insert(db, 'updates', updates.map(updateRow));
     db.exec('COMMIT');
   } catch (error) {
